@@ -1215,16 +1215,15 @@ async function doDOCX(btn,allow2){
     head.push(Pg([R(T(c.name)||'Your Name',{bold:true,size:Math.round(SZ*(cmp?1.8:2)),color:modern?'1D3F8F':undefined})],{alignment:al,spacing:{after:40}}));
     if(T(c.title))head.push(Pg([R(T(c.title),{size:23})],{alignment:al,spacing:{after:20}}));
     /* Contact: items are packed into lines here, so Word never has to break inside a phone number, email or link.
-       Inside an item, spaces and hyphens are non-breaking as a second safeguard. */
-    const PCW=1500,lineW=(pic?TW-PCW:TW)/20*96/72*0.97;/* twips -> px, with a little slack */
+       The text itself stays plain, so ATS software reads it exactly. */
+    const PCW=1500,lineW=(pic?TW-PCW:TW)/20*96/72*0.94;/* twips -> px, with slack for font differences */
     const cl=contactLine(D);
     if(cl.length){
       const cx=document.createElement('canvas').getContext('2d');cx.font=`9.5pt ${serif?'Tinos':'Arimo'}`;const wd=t=>cx.measureText(t).width;
       const SEP='  |  ',ls=[];let cur=[];
       for(const v of cl){if(cur.length&&wd([...cur,v].join(SEP))>lineW){ls.push(cur);cur=[]}cur.push(v)}if(cur.length)ls.push(cur);
       const o={size:19,color:'333333'},runs=[];
-      const keep=v=>{const parts=v.replace(/ /g,' ').split('-'),ch=[];parts.forEach((p,i)=>{if(i)ch.push(new X.NoBreakHyphen());if(p)ch.push(p)});return new X.TextRun(Object.assign({children:ch},o))};
-      ls.forEach((line,li)=>line.forEach((v,i)=>{if(i)runs.push(R(SEP,o));else if(li)runs.push(new X.TextRun(Object.assign({break:1},o)));runs.push(keep(v))}));
+      ls.forEach((line,li)=>line.forEach((v,i)=>{if(i)runs.push(R(SEP,o));else if(li)runs.push(new X.TextRun(Object.assign({break:1},o)));runs.push(R(v,o))}));
       head.push(Pg(runs,{alignment:al,spacing:{after:120}}));
     }
     if(pic){
