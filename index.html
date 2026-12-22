@@ -147,6 +147,12 @@ mark{background:#fff0a3;color:inherit;padding:0 2px;border-radius:3px}
 .entry{border:1.5px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px;background:#fff}
 .ebar{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px}
 .ebar b{font-size:15px}
+.emv{display:flex;align-items:center;gap:2px;margin-left:auto}
+.emv .mv{min-width:40px;font-size:18px;line-height:1;padding:6px 8px}
+.emv .mv:disabled{color:#c9cfda;cursor:default}
+.sortbar{display:flex;justify-content:flex-end;margin:-6px 0 6px}
+.fld small.fwarn{color:var(--warn);font-weight:600}
+.ewarn{background:var(--warnBg);color:var(--warn);border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600;margin:10px 0 0}
 .link{background:none;border:0;color:var(--acc);font-weight:600;padding:8px 4px;min-height:40px;font-size:15px}
 .link.red{color:var(--warn)}
 .addbtn{width:100%;min-height:50px;border-radius:14px;border:1.5px dashed #c9cfda;background:#fff;font-weight:700;color:var(--acc);font-size:15px}
@@ -246,7 +252,7 @@ details.more>div{padding-bottom:14px}
 .page strong{font-weight:700}
 .cv-h h1{font-size:2em;line-height:1.1;font-weight:700}
 .cv-t{font-size:1.07em;margin-top:.15em}
-.cv-c{font-size:.93em;margin-top:.35em;color:#333}
+.cv-c{font-size:max(.93em,13.34px);margin-top:.35em;color:#333}/* never below 10pt */
 .cv-c .ci{white-space:nowrap}
 .cv-c .ci.brk{white-space:normal}
 .cv-c .seg{white-space:nowrap}
@@ -508,50 +514,103 @@ const range=(x,curKey,curWord)=>{const st=fd(x,'start'),en=fd(x,'end');const e=x
 const SKIPK=['level','type','studying','current'];
 const filled=x=>Object.entries(x).some(([k,v])=>!SKIPK.includes(k)&&typeof v==='string'&&v.trim());
 const T=v=>(v||'').trim();
+/* Shared clean-up and checks, used by the form, the checklist, the preview, PDF, Word and plain text */
+const sq=v=>String(v??'').replace(/\s+/g,' ').trim();/* free text: repeated spaces and line breaks become one space */
+const EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const emailOk=v=>EMAIL_RE.test(T(v));
+const phoneOk=v=>(String(v||'').match(/\d/g)||[]).length>=8;
+const URLISH=/^(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[\/?#]\S*)?$/i;
+const isURL=v=>{v=sq(v);return!!v&&!/\s/.test(v)&&!/^[^\/]*@/.test(v)&&URLISH.test(v)};
+const urlText=v=>sq(v).replace(/^https?:\/\//i,'').replace(/^www\./i,'').replace(/\/+$/,'');
+const urlHref=v=>{v=sq(v);return/^https?:\/\//i.test(v)?v:'https://'+v};
+/* Comma lists (skills, languages): split on , ; new lines and bullets (not inside brackets), trim, drop empties,
+   drop repeats ignoring case (first spelling wins). Symbols like C++, C#, .NET, Node.js stay as typed. */
+function normalizeList(str){
+  const parts=[];let cur='',depth=0;
+  for(const ch of String(str||'')){
+    if('([{'.includes(ch))depth++;else if(')]}'.includes(ch))depth=Math.max(0,depth-1);
+    if(!depth&&/[,;\n•▪●◦]/.test(ch)){parts.push(cur);cur='';continue}
+    cur+=ch;
+  }
+  parts.push(cur);
+  const seen=new Set(),out=[];
+  for(let x of parts){x=sq(x).replace(/^[-*–—]\s+/,'');if(!x)continue;const k=x.toLowerCase();if(seen.has(k))continue;seen.add(k);out.push(x)}
+  return out.join(', ');
+}
+/* Names in file names and document titles: no tags, & becomes "and" */
+const cleanName=v=>sq(String(v||'').replace(/<[^>]*>/g,' ').replace(/&/g,' and '));
+/* Dates: one check for every entry with a start and an end. Warns only, never changes the data. */
+const MI=m=>MONTHS.indexOf(m);
+function dateIssue(s,x){
+  const fl=F(s);if(!fl||!fl.some(f=>f[0]==='start')||!fl.some(f=>f[0]==='end'))return'';
+  const ck=(fl.find(f=>f[2]==='check')||[])[0],cur=!!(ck&&x[ck]),expected=s==='education';
+  if(cur&&!expected)return'';/* "I currently work here": the end is Present */
+  const sY=+x.startY||0,eY=+x.endY||0,sM=MI(x.startM),eM=MI(x.endM);
+  if(sY&&eY&&(eY<sY||(eY===sY&&sM>=0&&eM>=0&&eM<sM)))return cur?'The expected graduation date is before the joining date.':'The end date is before the start date.';
+  if(cur&&eY){const n=new Date(),nY=n.getFullYear(),nM=n.getMonth();if(eY<nY||(eY===nY&&eM>=0&&eM<nM))return'The expected graduation date is in the past. Update it, or untick “I\'m still studying here”.'}
+  return'';
+}
+/* Newest first: current entries, then by end (or single) date, then by start date */
+function sortNewest(s){
+  const fl=F(s),ck=(fl.find(f=>f[2]==='check')||[])[0],hasEnd=fl.some(f=>f[0]==='end');
+  const v=(x,b)=>{const y=+x[b+'Y'];if(!y)return-1;const m=MI(x[b+'M']);return y*12+(m<0?0:m)};
+  const key=x=>[ck&&x[ck]?1:0,hasEnd?v(x,'end'):v(x,'date'),hasEnd?v(x,'start'):-1];
+  A(s).sort((a,b)=>{const p=key(a),q=key(b);for(let i=0;i<3;i++)if(p[i]!==q[i])return q[i]-p[i];return 0});
+}
 function sections(d){
   const out={};
+  const T=sq;/* every value shown or exported has its spaces squashed, so all outputs match */
   if(T(d.objective))out.objective=[{p:T(d.objective)}];
   out.education=d.education.filter(filled).map(x=>{const L=LV[x.level]||LV.other;const meta=[T(x.result)?`${L.res}: ${T(x.result)}`:'',x.level==='uni'&&x.studying&&T(x.semester)?`Currently in ${T(x.semester)}`:''].filter(Boolean).join(' | ');
-    return{title:T(x.degree)||T(x.school),sub:T(x.degree)?[x.school]:[],date:range(x,'studying','Expected'),line:meta}});
-  out.experience=d.experience.filter(filled).map(x=>({title:T(x.role),sub:[x.company,x.location],tag:T(x.type),date:range(x,'current'),ul:bulletize(x.bullets)}));
-  out.activities=d.activities.filter(filled).map(x=>({title:T(x.role),sub:[x.org],date:range(x,'current'),ul:bulletize(x.bullets)}));
-  out.achievements=d.achievements.filter(filled).map(x=>({title:T(x.title),sub:[x.org],date:fd(x,'date'),line:T(x.desc)}));
-  const sk=[];if(T(d.hard))sk.push({sk:['Hard skills',T(d.hard)]});if(T(d.soft))sk.push({sk:['Soft skills',T(d.soft)]});out.skills=sk;
-  if(d.on.projects)out.projects=d.projects.filter(filled).map(x=>({title:T(x.name),sub:[x.org],date:fd(x,'date'),ul:bulletize(x.bullets)}));
+    return{title:T(x.degree)||T(x.school),sub:T(x.degree)?[T(x.school)]:[],date:range(x,'studying','Expected'),line:meta}});
+  out.experience=d.experience.filter(filled).map(x=>({title:T(x.role),sub:[T(x.company),T(x.location)],tag:T(x.type),date:range(x,'current'),ul:bulletize(x.bullets)}));
+  out.activities=d.activities.filter(filled).map(x=>({title:T(x.role),sub:[T(x.org)],date:range(x,'current'),ul:bulletize(x.bullets)}));
+  out.achievements=d.achievements.filter(filled).map(x=>({title:T(x.title),sub:[T(x.org)],date:fd(x,'date'),line:T(x.desc)}));
+  const hard=normalizeList(d.hard),soft=normalizeList(d.soft),sk=[];if(hard)sk.push({sk:['Hard skills',hard]});if(soft)sk.push({sk:['Soft skills',soft]});out.skills=sk;
+  /* "Course, client or link": a web address becomes a clickable link */
+  if(d.on.projects)out.projects=d.projects.filter(filled).map(x=>{const lk=isURL(x.org)?{t:urlText(x.org),h:urlHref(x.org)}:null;
+    return{title:T(x.name),sub:[lk?lk.t:T(x.org)],link:lk,date:fd(x,'date'),ul:bulletize(x.bullets)}});
   if(d.on.certifications)out.certifications=d.certifications.filter(x=>T(x.name)).map(x=>({title:T(x.name),inline:T(x.issuer),date:fd(x,'date')}));
-  if(d.on.languages&&T(d.languages))out.languages=[{p:T(d.languages)}];
-  d.custom.forEach((c,ci)=>{out['cx'+ci]=c.entries.filter(filled).map(x=>({title:T(x.title),sub:[x.org],date:fd(x,'date'),ul:bulletize(x.bullets)}))});
+  const langs=normalizeList(d.languages);if(d.on.languages&&langs)out.languages=[{p:langs}];
+  d.custom.forEach((c,ci)=>{out['cx'+ci]=c.entries.filter(filled).map(x=>({title:T(x.title),sub:[T(x.org)],date:fd(x,'date'),ul:bulletize(x.bullets)}))});
   if(d.refMode==='request')out.references=[{p:'Available upon request.'}];
-  else if(d.refMode==='list')out.references=d.references.filter(filled).map(x=>({title:T(x.name),inline:[x.position,x.org].map(T).filter(Boolean).join(', '),line:[T(x.phone),T(x.email)].filter(Boolean).join(' | '),sub:[x.relation]}));
+  else if(d.refMode==='list')out.references=d.references.filter(filled).map(x=>({title:T(x.name),inline:[x.position,x.org].map(T).filter(Boolean).join(', '),line:[T(x.phone),T(x.email)].filter(Boolean).join(' | '),sub:[T(x.relation)]}));
   return out;
 }
-const ORDER=d=>['objective',...(d.workFirst?['experience','education']:['education','experience']),'activities','achievements',...d.custom.map((_,i)=>'cx'+i),'skills','projects','certifications','languages','references'];
-const secTitle=(d,s)=>isC(s)?(T(d.custom[+s.slice(2)].heading)||'Additional Information'):TITLES[s];
+/* One order everywhere: your own sections come after Certifications, before Languages and References */
+const ORDER=d=>['objective',...(d.workFirst?['experience','education']:['education','experience']),'activities','achievements','skills','projects','certifications',...d.custom.map((_,i)=>'cx'+i),'languages','references'];
+const secTitle=(d,s)=>isC(s)?(sq(d.custom[+s.slice(2)].heading)||'Additional Information'):TITLES[s];
 const subOf=x=>{const s=[].concat(x.sub||[]).map(T).filter(Boolean).join(', ');return s+(x.tag?(s?' ':'')+`(${x.tag})`:'')};
 const ulH=l=>`<ul>${l.map(t=>`<li><span class="b">•</span>${esc(t)}</li>`).join('')}</ul>`;
 function itemHTML(x){
   if(x.p!=null)return`<p>${esc(x.p)}</p>`;
   if(x.sk)return`<p class="sk"><strong>${esc(x.sk[0])}:</strong> ${esc(x.sk[1])}</p>`;
   const sub=subOf(x);
-  return`<div class="it"><div class="row"><span><strong>${esc(x.title)}</strong>${x.inline?`, ${esc(x.inline)}`:''}</span>${x.date?`<span class="dt">${esc(x.date)}</span>`:''}</div>${sub?`<div class="sub">${esc(sub)}</div>`:''}${x.line?`<div class="ln">${esc(x.line)}</div>`:''}${x.ul&&x.ul.length?ulH(x.ul):''}</div>`;
+  const subH=x.link&&sub===x.link.t?`<span data-href="${esc(x.link.h)}">${esc(sub)}</span>`:esc(sub);
+  return`<div class="it"><div class="row"><span><strong>${esc(x.title)}</strong>${x.inline?`, ${esc(x.inline)}`:''}</span>${x.date?`<span class="dt">${esc(x.date)}</span>`:''}</div>${sub?`<div class="sub">${subH}</div>`:''}${x.line?`<div class="ln">${esc(x.line)}</div>`:''}${x.ul&&x.ul.length?ulH(x.ul):''}</div>`;
 }
 function itemTxt(x){
   if(x.p!=null)return x.p;if(x.sk)return x.sk[0]+': '+x.sk[1];
   return[x.title+(x.inline?', '+x.inline:'')+(x.date?' | '+x.date:''),subOf(x),x.line||'',...(x.ul||[]).map(l=>'• '+l)].filter(Boolean).join('\n');
 }
 const CKEYS=['phone','email','location','linkedin','portfolio'];
-const contactItems=d=>CKEYS.map(k=>[k,T(d.contact[k])]).filter(x=>x[1]);
+/* [key, text shown, link target]. Web addresses are shown short (no https://, www. or end slash) and link to the full
+   https:// address. Email links only when the address is valid. Used by the preview, PDF, Word and plain text. */
+const contactItems=d=>CKEYS.map(k=>{let v=sq(d.contact[k]),h='';if(!v)return null;
+  if((k==='linkedin'||k==='portfolio')&&isURL(v)){h=urlHref(v);v=urlText(v)}
+  else if(k==='email'&&emailOk(v))h='mailto:'+v;
+  return[k,v,h]}).filter(Boolean);
 const contactLine=d=>contactItems(d).map(x=>x[1]);
 function cvHTML(d){
   const c=d.contact,cl=contactItems(d),S=sections(d);
   const pic=d.photo&&d.showPhoto?`<img class="cv-photo" src="${esc(d.photo)}" alt="">`:'';
-  let h=`<header class="cv-h${pic?' has-photo':''}"><div class="cv-id"><h1>${T(c.name)?esc(c.name):'<span class="ph">Your Name</span>'}</h1>${T(c.title)?`<p class="cv-t">${esc(c.title)}</p>`:''}${cl.length?`<p class="cv-c">${cl.map(([k,v])=>`<span class="ci" data-k="${k}">${esc(v)}</span>`).join('<span class="sep">|</span><wbr>')}</p>`:''}</div>${pic}</header>`;
+  let h=`<header class="cv-h${pic?' has-photo':''}"><div class="cv-id"><h1>${sq(c.name)?esc(sq(c.name)):'<span class="ph">Your Name</span>'}</h1>${sq(c.title)?`<p class="cv-t">${esc(sq(c.title))}</p>`:''}${cl.length?`<p class="cv-c">${cl.map(([k,v,h])=>`<span class="ci" data-k="${k}"${h?` data-href="${esc(h)}"`:''}>${esc(v)}</span>`).join('<span class="sep">|</span><wbr>')}</p>`:''}</div>${pic}</header>`;
   for(const s of ORDER(d)){const it=S[s];if(it&&it.length)h+=`<section class="cv-s" data-s="${s}"><h2>${esc(secTitle(d,s))}</h2>${it.map(itemHTML).join('')}</section>`}
   return h;
 }
 function plain(d){
-  const c=d.contact,out=[T(c.name)||'Your Name'],S=sections(d);
-  if(T(c.title))out.push(T(c.title));const cl=contactLine(d);if(cl.length)out.push(cl.join(' | '));
+  const c=d.contact,out=[sq(c.name)||'Your Name'],S=sections(d);
+  if(sq(c.title))out.push(sq(c.title));const cl=contactLine(d);if(cl.length)out.push(cl.join(' | '));
   for(const s of ORDER(d)){const it=S[s];if(it&&it.length)out.push('',secTitle(d,s).toUpperCase(),it.map(itemTxt).join(s==='skills'?'\n':'\n\n'))}
   return out.join('\n');
 }
@@ -585,11 +644,23 @@ function field(s,i,spec,e){
     ?`<textarea id="${id}" rows="4" ${data} data-k="${k}"${phA}>${esc(e[k])}</textarea>${k==='bullets'?(()=>{const r=numHelpHTML(e[k]);return`<div class="numhelp ${r.c}" id="nh-${s}-${i}" aria-live="polite">${r.h}</div>`})():''}`
     :`<input id="${id}" type="text" ${data} data-k="${k}"${phA} value="${esc(e[k])}">`}${helpTxt?`<small>${esc(helpTxt)}</small>`:''}</label>`;
 }
+const dateWarnHTML=(s,i,e)=>{const m=dateIssue(s,e);return`<p class="ewarn" id="dw-${s}-${i}" role="status"${m?'':' hidden'}>${esc(m)}</p>`};
+/* Short, warn-only messages for the email and phone fields */
+function contactWarn(k,v){v=T(v);if(!v)return'';
+  if(k==='email'&&!emailOk(v))return'This email looks incomplete. It should look like name@example.com.';
+  if(k==='phone'&&!phoneOk(v))return'This phone number looks too short. Check it has all the digits.';
+  return''}
 function entries(s,max){
   const arr=A(s);
   const title=(e,i)=>s==='education'?(LEVELS.find(l=>l[0]===e.level)||LEVELS[3])[1].split(' (')[0]:`${one(s)} ${i+1}`;
-  return arr.map((e,i)=>`<div class="entry"><div class="ebar"><b>${title(e,i)}</b><button type="button" class="link red" data-del="${s}" data-i="${i}">Remove</button></div>
-    <div class="g2">${F(s).map(f=>field(s,i,f,e)).join('')}</div></div>`).join('')
+  const dated=F(s).some(f=>f[2]==='date');
+  return(dated&&arr.length>1?`<div class="sortbar"><button type="button" class="link" data-sort="${s}">Sort newest first</button></div>`:'')
+    +arr.map((e,i)=>{const t=title(e,i),nm=esc(t+(s==='education'&&T(e.degree)?`, ${T(e.degree)}`:''));
+      return`<div class="entry" id="en-${s}-${i}"><div class="ebar"><b>${t}</b><span class="emv">
+      <button type="button" class="link mv" data-mv="${s}" data-i="${i}" data-d="-1" aria-label="Move ${nm} up"${i?'':' disabled'}>↑</button>
+      <button type="button" class="link mv" data-mv="${s}" data-i="${i}" data-d="1" aria-label="Move ${nm} down"${i<arr.length-1?'':' disabled'}>↓</button>
+      <button type="button" class="link red" data-del="${s}" data-i="${i}">Remove</button></span></div>
+    <div class="g2">${F(s).map(f=>field(s,i,f,e)).join('')}</div>${dateWarnHTML(s,i,e)}</div>`}).join('')
     +(max&&arr.length>=max?'':`<button type="button" class="addbtn" data-add="${s}">+ Add ${arr.length?'another':'an'} ${s==='education'?'qualification':one(s).toLowerCase()}</button>`);
 }
 const ta=(key,label,ph,rows,help,opt)=>`<label class="fld full" for="t-${key}"><span>${label}${opt?' <span class="opt">(optional)</span>':''}</span><textarea id="t-${key}" data-t="${key}" rows="${rows}" placeholder="${esc(ph)}">${esc(D[key])}</textarea>${help?`<small>${help}</small>`:''}</label>`;
@@ -620,7 +691,7 @@ function stepBody(id){
       ${hasAny(D)?`<button type="button" class="link red" data-reset>Start again from blank</button>`:''}
       <div class="xsell"><b>Already have a CV?</b><span>Upload it and see how well it matches an internship, with tips to improve it.</span><button type="button" class="btn" data-mode-go="match">Try the Internship Matcher</button></div>
       <p class="credit">Made by <b>Samia Chowdhury</b></p></div>`;
-    case'contact':{const c=D.contact,f=(k,l,type,ph,o,ac,full)=>`<label class="fld${full?' full':''}" for="c-${k}"><span>${l}${o?' <span class="opt">(optional)</span>':''}</span><input id="c-${k}" type="${type}" data-c="${k}" value="${esc(c[k])}"${ph?` placeholder="${esc(ph)}"`:''}${ac?` autocomplete="${ac}"`:''}></label>`;
+    case'contact':{const c=D.contact,f=(k,l,type,ph,o,ac,full)=>{const w=contactWarn(k,c[k]);return`<label class="fld${full?' full':''}" for="c-${k}"><span>${l}${o?' <span class="opt">(optional)</span>':''}</span><input id="c-${k}" type="${type}" data-c="${k}" value="${esc(c[k])}"${ph?` placeholder="${esc(ph)}"`:''}${ac?` autocomplete="${ac}"`:''}${k==='email'||k==='phone'?` aria-describedby="w-${k}"`:''}>${k==='email'||k==='phone'?`<small class="fwarn" id="w-${k}" aria-live="polite"${w?'':' hidden'}>${esc(w)}</small>`:''}</label>`};
       const photo=`<div class="photo-box">${D.photo?`<img src="${esc(D.photo)}" alt="Your photo">`:'<div class="ph-empty">No photo yet</div>'}<div>
         <b>Photo <span class="opt">(optional)</span></b><small>A clear, formal headshot. It's cropped to passport shape automatically.</small>
         <div class="pbtns"><button type="button" class="btn" data-photo="pick">${D.photo?'Change photo':'Upload photo'}</button>${D.photo?'<button type="button" class="link red" data-photo="del">Remove</button>':''}</div>
@@ -917,12 +988,27 @@ function checks(){
   const box=$('#checks');if(!box)return;
   const c=D.contact,edu=D.education.filter(filled),bul=[...D.experience,...D.activities].filter(filled).flatMap(x=>bulletize(x.bullets));
   const dated=[...D.experience,...D.activities].filter(filled).every(x=>fd(x,'start'));
-  const L=[[T(c.name)&&T(c.phone)&&T(c.email),'Name, phone and email added',1],
+  const hasC=T(c.name)&&T(c.phone)&&T(c.email);
+  const L=[[hasC&&emailOk(c.email),!hasC?'Add your name, phone and email':`Check your email: “${T(c.email)}” looks incomplete`,!hasC?1:'#c-email'],
+    ...(T(c.phone)&&!phoneOk(c.phone)?[[false,`Check your phone number: “${T(c.phone)}” looks too short`,'#c-phone']]:[]),
+    ...dateProblems().map(([s,i,m])=>[false,`${entryName(s,i)}: ${m.split('. ')[0].replace(/\.$/,'')}`,`${s}:${i}`]),
     [edu.length&&edu.every(x=>T(x.result)),edu.length?'Results (CGPA / GPA) added for every qualification':'Add your education',2],
     [!bul.length||bul.filter(b=>HASNUM.test(b)).length>=Math.ceil(bul.length/2),bul.length?`Most points show results with numbers (${bul.filter(b=>HASNUM.test(b)).length} of ${bul.length} do)`:'Points show results with numbers',3],
     [dated,'Jobs and activities have start dates',3],
-    [T(D.hard),'Hard skills added',6],[fits,'Fits on one page','ov']];
-  box.innerHTML=L.map(([ok,t,st])=>`<li class="${ok?'ok':'no'}">${ok?esc(t):`<span>${esc(t)} <button type="button" class="link" ${st==='ov'?'data-overflow':`data-go="${st}"`} style="min-height:0;padding:0 4px">Fix</button></span>`}</li>`).join('');
+    [normalizeList(D.hard),'Hard skills added',6],[fits,'Fits on one page','ov']];
+  if(hasC&&emailOk(c.email))L[0][1]='Name, phone and email added';
+  const attr=st=>st==='ov'?'data-overflow':typeof st==='number'?`data-go="${st}"`:`data-fix="${esc(st)}"`;
+  box.innerHTML=L.map(([ok,t,st])=>`<li class="${ok?'ok':'no'}">${ok?esc(t):`<span>${esc(t)} <button type="button" class="link" ${attr(st)} style="min-height:0;padding:0 4px">Fix</button></span>`}</li>`).join('');
+}
+const DATED_S=['education','experience','activities'];
+function dateProblems(){const out=[];for(const s of DATED_S)A(s).forEach((x,i)=>{if(!filled(x))return;const m=dateIssue(s,x);if(m)out.push([s,i,m])});return out}
+function entryName(s,i){const x=A(s)[i]||{};const n=T(x.degree)||T(x.school)||T(x.role)||T(x.title)||T(x.name);return n?`${one(s)} “${n.length>40?n.slice(0,38)+'…':n}”`:`${one(s)} ${i+1}`}
+const stepOf=s=>isC(s)?7:STEP_OF[s]||7;
+/* Fix buttons: "#id" goes to Step 1 and focuses that field; "section:index" goes to the entry */
+function fixGo(t){
+  if(t[0]==='#'){go(1);const el=$(t);if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'center'});el.dispatchEvent(new Event('focusout',{bubbles:true}))}return}
+  const [s,i]=t.split(':');go(stepOf(s));const en=document.getElementById(`en-${s}-${i}`);
+  if(en){en.scrollIntoView({block:'center'});const f=en.querySelector('select[data-k^="end"],select');if(f)f.focus({preventScroll:true})}
 }
 
 /* ---------- events ---------- */
@@ -932,15 +1018,18 @@ const STRUCT=['level','studying','current'];
 W.addEventListener('input',e=>{
   const t=e.target;
   if((t.dataset.c||t.dataset.t)&&t.value.includes('৳'))t.value=t.value.replace(/৳\s*/g,'BDT ');
-  if(t.dataset.c)D.contact[t.dataset.c]=t.value;
+  if(t.dataset.c){D.contact[t.dataset.c]=t.value;const w=document.getElementById('w-'+t.dataset.c);if(w&&!w.hidden&&!contactWarn(t.dataset.c,t.value))w.hidden=true}
   else if(t.dataset.t)D[t.dataset.t]=t.value;
   else if(t.dataset.ch!=null){D.custom[+t.dataset.ch].heading=t.value}
   else if(t.dataset.s&&t.dataset.i!=null&&t.dataset.k){if(t.type==='checkbox'||STRUCT.includes(t.dataset.k))return;if(t.value.includes('৳')){t.value=t.value.replace(/৳\s*/g,'BDT ')}A(t.dataset.s)[+t.dataset.i][t.dataset.k]=t.value;
+    if(/^(start|end)[MY]$/.test(t.dataset.k)){const w=document.getElementById(`dw-${t.dataset.s}-${t.dataset.i}`);if(w){const m=dateIssue(t.dataset.s,A(t.dataset.s)[+t.dataset.i]);w.textContent=m;w.hidden=!m}}
     if(t.dataset.k==='bullets'){const nh=document.getElementById(`nh-${t.dataset.s}-${t.dataset.i}`);if(nh){clearTimeout(nh._t);nh._t=setTimeout(()=>{const r=numHelpHTML(t.value);nh.className='numhelp '+r.c;nh.innerHTML=r.h},400)}}}
   else if(t.id==='jd'){D.jd=t.value;clearTimeout(tmr);tmr=setTimeout(()=>{keywords();save()},250);return}
   else return;
   schedule();
 });
+/* Email and phone are checked when the field loses focus (never while typing) */
+W.addEventListener('focusout',e=>{const t=e.target;if(t.dataset&&(t.dataset.c==='email'||t.dataset.c==='phone')){const w=document.getElementById('w-'+t.dataset.c);if(w){const m=contactWarn(t.dataset.c,t.value);w.textContent=m;w.hidden=!m}}});
 W.addEventListener('change',e=>{
   const t=e.target;
   if(t.tagName==='TEXTAREA'&&t.dataset.k==='bullets'){
@@ -960,15 +1049,20 @@ W.addEventListener('click',e=>{
   if(b.hasAttribute('data-peek')){openSheet();return}
   if(b.dataset.photo==='pick'){$('#photoFile').click();return}
   if(b.dataset.photo==='del'){D.photo='';save();renderStep();return}
-  if(b.hasAttribute('data-reset')){if(confirm('Delete everything and start with a blank CV?')){D=blank();save();renderStep(true);toast('Starting fresh')}return}
+  if(b.dataset.fix){fixGo(b.dataset.fix);return}
+  if(b.dataset.mv){const s=b.dataset.mv,i=+b.dataset.i,j=i+(+b.dataset.d),arr=A(s);if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]];save();const y=scrollY;renderStep();scrollTo(0,y);
+    const nb=document.querySelector(`#step [data-mv="${s}"][data-i="${j}"][data-d="${b.dataset.d}"]`)||document.querySelector(`#step [data-mv="${s}"][data-i="${j}"]:not([disabled])`);if(nb)nb.focus({preventScroll:true});toast(`Moved ${b.dataset.d<0?'up':'down'}`);return}
+  if(b.dataset.sort){sortNewest(b.dataset.sort);save();const y=scrollY;renderStep();scrollTo(0,y);toast('Sorted newest first');return}
+  if(b.hasAttribute('data-reset')){confirmModal('Delete everything and start with a blank CV?','Your details, photo and settings on this device will be removed. Save a backup first if you want to keep them.','Delete everything',()=>{D=blank();save();renderStep(true);toast('Starting fresh')});return}
   if(b.hasAttribute('data-cadd')){D.custom.push({heading:'',entries:[newE('custom')]});save();const y=scrollY;renderStep();scrollTo(0,y);const h=document.getElementById(`ch-${D.custom.length-1}`);if(h){h.focus({preventScroll:true});h.scrollIntoView({block:'center'})}return}
-  if(b.dataset.cdel!=null){const ci=+b.dataset.cdel,c=D.custom[ci];if((T(c.heading)||c.entries.some(filled))&&!confirm('Remove this whole section?'))return;D.custom.splice(ci,1);save();const y=scrollY;renderStep();scrollTo(0,y);return}
+  if(b.dataset.cdel!=null){const ci=+b.dataset.cdel,c=D.custom[ci];const del=()=>{D.custom.splice(ci,1);save();const y=scrollY;renderStep();scrollTo(0,y)};
+    if(T(c.heading)||c.entries.some(filled))confirmModal('Remove this whole section?','Its heading and entries will be deleted.','Remove section',del);else del();return}
   if(b.dataset.add){const s=b.dataset.add;A(s).push(newE(s,s==='education'?{level:'other'}:null));save();const y=scrollY;renderStep();scrollTo(0,y);
     const f=document.querySelectorAll(`#step [data-s="${s}"][data-i="${A(s).length-1}"]`);const g=[...f].find(x=>x.type==='text')||f[0];if(g){g.focus({preventScroll:true});g.scrollIntoView({block:'center'})}return}
-  if(b.dataset.del){const s=b.dataset.del,i=+b.dataset.i;if(filled(A(s)[i])&&!confirm(`Remove this ${s==='education'?'qualification':one(s).toLowerCase()}?`))return;A(s).splice(i,1);
-    if(s==='references'&&!D.references.length)D.refMode='none';save();const y=scrollY;renderStep();scrollTo(0,y);return}
+  if(b.dataset.del){const s=b.dataset.del,i=+b.dataset.i;const del=()=>{A(s).splice(i,1);if(s==='references'&&!D.references.length)D.refMode='none';save();const y=scrollY;renderStep();scrollTo(0,y)};
+    if(filled(A(s)[i]))confirmModal(`Remove this ${s==='education'?'qualification':one(s).toLowerCase()}?`,'What you typed in it will be deleted.','Remove',del);else del();return}
   if(b.dataset.x){const s=b.dataset.x;if(D.on[s])D.on[s]=false;else{D.on[s]=true;if(FIELDS[s]&&!D[s].length)D[s].push(newE(s))}save();renderStep();return}
-  if(b.dataset.addskill){const w=b.dataset.addskill;D.hard=T(D.hard)?T(D.hard).replace(/,\s*$/,'')+', '+w:w;save();renderCV();toast(`Added "${w}" to Hard skills. Remove it if it isn't true for you.`);return}
+  if(b.dataset.addskill){const w=b.dataset.addskill,h=String(D.hard||'').replace(/[\s,;]+$/,'');D.hard=h?h+', '+w:w;save();renderCV();toast(`Added "${w}" to Hard skills. Remove it if it isn't true for you.`);return}
   if(b.hasAttribute('data-copylink')){copyText(location.href.split('#')[0],'Link copied. Paste it in Chrome or Safari.');return}
   if(b.id==='docx')return doDOCX(b);
   if(b.hasAttribute('data-wa'))return sendWhatsApp();
@@ -1018,14 +1112,15 @@ const JSPDF_URL=['jspdf.umd.min.js','https://cdnjs.cloudflare.com/ajax/libs/jspd
 const DOCX_URL=['docx.min.js','https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js'];
 async function loadAny(list,ok){for(const u of list){if(ok())return;try{await loadScript(u);if(ok())return}catch(e){}}if(!ok())throw new Error('lib')}
 const WINANSI=/^[\t\n\r\x20-\x7E\xA0-\xFF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]*$/;
-const fname=ext=>{const n=T(D.contact.name).replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_');return (n?n+'_CV':'My_CV')+'.'+ext};
+const fname=ext=>{const n=cleanName(D.contact.name).replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_');return (n?n+'_CV':'My_CV')+'.'+ext};
+const docTitle=()=>(cleanName(D.contact.name)||'My')+' CV';
 function downloadBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
 function busy(btn,on,label){if(!btn)return;if(on){btn.dataset.l=btn.textContent;btn.textContent=label||'Preparing…';btn.disabled=true}else{btn.textContent=btn.dataset.l||btn.textContent;btn.disabled=false}}
 const oldTitle=document.title;
 function printPDF(allow2){
   if(!hasAny(D)){toast('Add your details first');return}
   renderCV();if(!fits&&!allow2)return openOverflow('print',two=>printPDF(two));
-  const n=T(D.contact.name);document.title=n?`${n} CV`:'CV';
+  document.title=cleanName(D.contact.name)?docTitle():'CV';
   toast('Choose “Save as PDF” in the print window');
   setTimeout(()=>window.print(),350);
 }
@@ -1064,14 +1159,28 @@ function runsOf(txt,s,e){
 }
 /* Fits the content into pages. One page when it fits. Otherwise breaks only between whole lines,
    keeps the same top/bottom margins on every page, and never ends a page with a heading or an entry title. */
+const HDR_PX=24;/* room for the small page-2 header (name and page number, 10pt) */
 function pager(P){
   const pcs=getComputedStyle(page),padT=parseFloat(pcs.paddingTop),padB=parseFloat(pcs.paddingBottom);
   const starts=[-Infinity],offs=[0];
   if(!fits){
     const iv=[],top=y=>y-P.top,add=(r,keep)=>{if(r.width>0&&r.height>0)iv.push({t:top(r.top),b:top(r.bottom),keep})};
+    const rectsOf=el=>{const r=document.createRange();r.selectNodeContents(el);return[...r.getClientRects()].filter(x=>x.width>0)};
+    /* Short sections (2 lines or fewer, like Skills) stay together */
+    const short=new Map();
+    inner.querySelectorAll('.cv-s').forEach(sec=>{const tops=new Set();[...sec.children].filter(c=>c.tagName!=='H2').forEach(c=>rectsOf(c).forEach(x=>tops.add(Math.round(x.top))));
+      if(tops.size&&tops.size<=2)short.set(sec,Math.max(...tops))});
+    /* A heading, an entry title and the lines under it (until its first bullet) can't end a page */
+    const keepOf=(el,x)=>{
+      if(el.closest('.cv-s>h2'))return true;
+      const sec=el.closest('.cv-s');if(sec&&short.has(sec))return Math.round(x.top)<short.get(sec);
+      const it=el.closest('.it');if(!it)return false;const part=[...it.children].find(c=>c.contains(el));if(!part||part.tagName==='UL')return false;
+      if(it.querySelector(':scope>ul'))return true;
+      return part!==it.lastElementChild;
+    };
     const tw=document.createTreeWalker(inner,NodeFilter.SHOW_TEXT);let n;
-    while((n=tw.nextNode())){if(!n.data.trim())continue;const keep=!!n.parentElement.closest('.cv-s>h2,.it>.row');
-      const r=document.createRange();r.selectNodeContents(n);for(const x of r.getClientRects())add(x,keep)}
+    while((n=tw.nextNode())){if(!n.data.trim())continue;const el=n.parentElement;
+      const r=document.createRange();r.selectNodeContents(n);for(const x of r.getClientRects())add(x,keepOf(el,x))}
     inner.querySelectorAll('img').forEach(img=>add(img.getBoundingClientRect(),false));
     inner.querySelectorAll('.cv-s>h2').forEach(h=>add(h.getBoundingClientRect(),true));
     iv.sort((a,b)=>a.t-b.t);
@@ -1081,16 +1190,16 @@ function pager(P){
       if(B[k].b-off<=lim+0.25)continue;
       let brk=k;while(brk-1>first&&B[brk-1].keep)brk--;
       if(brk<=first)continue;/* one block taller than a page: nothing better to do */
-      off=B[brk].t-padT;starts.push(B[brk].t);offs.push(off);first=brk;k=brk-1;
+      off=B[brk].t-padT-HDR_PX;starts.push(B[brk].t);offs.push(off);first=brk;k=brk-1;
     }
   }
-  return{starts,offs,pageOf:y=>{let i=starts.length-1;while(i>0&&y<starts[i]-0.01)i--;return i}};
+  return{starts,offs,padT,pageOf:y=>{let i=starts.length-1;while(i>0&&y<starts[i]-0.01)i--;return i}};
 }
 async function buildPDF(){
   await loadAny(JSPDF_URL,()=>window.jspdf&&window.jspdf.jsPDF);
   const {jsPDF}=window.jspdf;
   const doc=new jsPDF({unit:'pt',format:'a4',compress:true});
-  doc.setProperties({title:(T(D.contact.name)||'My')+' CV',author:T(D.contact.name),creator:'OnePage CV'});
+  doc.setProperties({title:docTitle(),author:cleanName(D.contact.name),creator:'OnePage CV'});
   const PW=595.28,pxpt=PW/794,fam=D.tpl==='classic'?'times':'helvetica';
   const oldT=page.style.transform;page.style.transform='none';
   try{
@@ -1132,12 +1241,16 @@ async function buildPDF(){
       for(const w of words){if(line&&!w.glue&&Math.abs(w.r.top-line.r.top)<2)line.e=w.e;else{flush();line={r:w.r,s:w.s,e:w.e}}}
       flush();
     }
-    /* Clickable email, LinkedIn and portfolio */
-    inner.querySelectorAll('.cv-c .ci[data-k]').forEach(el=>{
-      const k=el.dataset.k,v=T(el.textContent);if(!v||!['email','linkedin','portfolio'].includes(k))return;
-      const url=k==='email'?'mailto:'+v:(/^https?:\/\//i.test(v)?v:'https://'+v);
+    /* Clickable links: valid email, LinkedIn, portfolio and project links (targets come from the shared data layer) */
+    inner.querySelectorAll('[data-href]').forEach(el=>{const url=el.dataset.href;if(!url)return;
       for(const r of el.getClientRects()){if(!r.width)continue;const y=place(top(r.top));doc.link(X(r.left),y,r.width*f,r.height*f,{url})}
     });
+    /* Page 2 onwards: a small muted header with the name and page number, 10pt */
+    const np=doc.getNumberOfPages();
+    if(np>1){const pcs=getComputedStyle(page),L=X(P.left+parseFloat(pcs.paddingLeft)),R=X(P.right-parseFloat(pcs.paddingRight)),y=(pg.padT+11)*f;
+      const nm=cleanName(D.contact.name);
+      for(let i=2;i<=np;i++){doc.setPage(i);doc.setFont(fam,'normal');doc.setFontSize(10);doc.setTextColor(120,120,120);
+        if(nm&&WINANSI.test(nm))doc.text(nm,L,y);doc.text(`Page ${i}`,R,y,{align:'right'})}}
   }finally{page.style.transform=oldT;scale()}
   return doc;
 }
@@ -1212,18 +1325,20 @@ async function doDOCX(btn,allow2){
     const Pg=(children,o)=>new X.Paragraph(Object.assign({children},o||{}));
     const al=serif&&!pic?X.AlignmentType.CENTER:X.AlignmentType.LEFT;
     const kids=[],head=[];
-    head.push(Pg([R(T(c.name)||'Your Name',{bold:true,size:Math.round(SZ*(cmp?1.8:2)),color:modern?'1D3F8F':undefined})],{alignment:al,spacing:{after:40}}));
-    if(T(c.title))head.push(Pg([R(T(c.title),{size:23})],{alignment:al,spacing:{after:20}}));
+    head.push(Pg([R(sq(c.name)||'Your Name',{bold:true,size:Math.round(SZ*(cmp?1.8:2)),color:modern?'1D3F8F':undefined})],{alignment:al,spacing:{after:40}}));
+    if(sq(c.title))head.push(Pg([R(sq(c.title),{size:23})],{alignment:al,spacing:{after:20}}));
+    const link=(h,kids)=>h?new X.ExternalHyperlink({link:h,children:kids}):kids[0];
     /* Contact: items are packed into lines here, so Word never has to break inside a phone number, email or link.
        The text itself stays plain, so ATS software reads it exactly. */
     const PCW=1500,lineW=(pic?TW-PCW:TW)/20*96/72*0.94;/* twips -> px, with slack for font differences */
-    const cl=contactLine(D);
+    const cl=contactItems(D);
     if(cl.length){
-      const cx=document.createElement('canvas').getContext('2d');cx.font=`9.5pt ${serif?'Tinos':'Arimo'}`;const wd=t=>cx.measureText(t).width;
+      /* 10pt, like the PDF. Lines break only at a | separator; links are real Word hyperlinks */
+      const cx=document.createElement('canvas').getContext('2d');cx.font=`10pt ${serif?'Tinos':'Arimo'}`;const wd=t=>cx.measureText(t).width;
       const SEP='  |  ',ls=[];let cur=[];
-      for(const v of cl){if(cur.length&&wd([...cur,v].join(SEP))>lineW){ls.push(cur);cur=[]}cur.push(v)}if(cur.length)ls.push(cur);
-      const o={size:19,color:'333333'},runs=[];
-      ls.forEach((line,li)=>line.forEach((v,i)=>{if(i)runs.push(R(SEP,o));else if(li)runs.push(new X.TextRun(Object.assign({break:1},o)));runs.push(R(v,o))}));
+      for(const it of cl){if(cur.length&&wd([...cur,it].map(x=>x[1]).join(SEP))>lineW){ls.push(cur);cur=[]}cur.push(it)}if(cur.length)ls.push(cur);
+      const o={size:20,color:'333333'},runs=[];
+      ls.forEach((line,li)=>line.forEach(([,v,h],i)=>{if(i)runs.push(R(SEP,o));else if(li)runs.push(new X.TextRun(Object.assign({break:1},o)));runs.push(link(h,[R(v,o)]))}));
       head.push(Pg(runs,{alignment:al,spacing:{after:120}}));
     }
     if(pic){
@@ -1238,22 +1353,27 @@ async function doDOCX(btn,allow2){
             children:[Pg([new X.ImageRun({data:png,transformation:{width:84,height:105}})],{alignment:X.AlignmentType.RIGHT,spacing:{line:240,lineRule:X.LineRuleType.AUTO}})]})]})]}));
     }else kids.push(...head);
     for(const s of ORDER(D)){const it=S[s];if(!it||!it.length)continue;
+      const shortSec=it.every(x=>x.p!=null||x.sk)&&it.length<=2;
       kids.push(Pg([R(compactHead(s),{bold:true,size:21,color:hc})],{keepNext:true,spacing:{before:BEF,after:Math.round(40+40*G)},border:{bottom:{style:X.BorderStyle.SINGLE,size:modern?9:6,color:hc,space:1}}}));
       for(const x of it){
-        if(x.p!=null){kids.push(Pg([R(x.p)],{spacing:{after:40}}));continue}
-        if(x.sk){kids.push(Pg([R(x.sk[0]+': ',{bold:true}),R(x.sk[1])],{spacing:{after:20}}));continue}
+        if(x.p!=null){kids.push(Pg([R(x.p)],{spacing:{after:40},keepLines:true,keepNext:shortSec&&x!==it[it.length-1]}));continue}
+        if(x.sk){kids.push(Pg([R(x.sk[0]+': ',{bold:true}),R(x.sk[1])],{spacing:{after:20},keepLines:true,keepNext:shortSec&&x!==it[it.length-1]}));continue}
         const more=!!(subOf(x)||x.line||(x.ul&&x.ul.length));
         /* Right-aligned date with a real Word tab (no tab characters inside the text) */
         kids.push(Pg([R(x.title,{bold:true}),...(x.inline?[R(', '+x.inline)]:[]),...(x.date?[new X.TextRun({children:[new X.Tab(),x.date]})]:[])],{tabStops:[{type:X.TabStopType.RIGHT,position:TW}],keepNext:more,spacing:{before:Math.round(30+50*G)}}));
-        if(subOf(x))kids.push(Pg([R(subOf(x),{italics:serif,color:serif?undefined:'444444'})],{keepNext:!!(x.line||(x.ul&&x.ul.length))}));
-        if(x.line)kids.push(Pg([R(x.line)]));
+        if(subOf(x)){const so={italics:serif,color:serif?undefined:'444444'};
+          kids.push(Pg([x.link&&subOf(x)===x.link.t?link(x.link.h,[R(subOf(x),so)]):R(subOf(x),so)],{keepNext:!!(x.line||(x.ul&&x.ul.length))}))}
+        if(x.line)kids.push(Pg([R(x.line)],{keepNext:!!(x.ul&&x.ul.length)}));
         for(const t of (x.ul||[]))kids.push(Pg([R(t)],{numbering:{reference:'bul',level:0}}));
       }
     }
-    const doc=new X.Document({creator:'OnePage CV',title:(T(c.name)||'My')+' CV',
+    const hdr=new X.Header({children:[Pg([R(cleanName(c.name),{size:20,color:'888888'}),new X.TextRun({children:[new X.Tab(),'Page ',X.PageNumber.CURRENT],size:20,color:'888888'})],{tabStops:[{type:X.TabStopType.RIGHT,position:TW}]})]});
+    const doc=new X.Document({creator:'OnePage CV',title:docTitle(),
       styles:{default:{document:{run:{font,size:SZ,language:{value:'en-GB'}},paragraph:{spacing:{line:LINE}}}}},
       numbering:{config:[{reference:'bul',levels:[{level:0,format:X.LevelFormat.BULLET,text:'•',alignment:X.AlignmentType.LEFT,style:{paragraph:{indent:{left:320,hanging:240}}}}]}]},
-      sections:[{properties:{page:{size:{width:11906,height:16838},margin:{top:MT,bottom:MT,left:M,right:M}}},children:kids}]});
+      /* Page 1 has no header; page 2 onwards shows the name and page number in a muted 10pt line */
+      sections:[{properties:{titlePage:true,page:{size:{width:11906,height:16838},margin:{top:MT,bottom:MT,left:M,right:M,header:Math.round(MT*0.4),footer:Math.round(MT*0.4)}}},
+        headers:{first:new X.Header({children:[Pg([])]}),default:hdr},children:kids}]});
     downloadBlob(await X.Packer.toBlob(doc),fname('docx'));afterDownload('docx',pages);
     toast(pages>1?'Word file downloaded (about 2 pages). Check it in Word before sending.':'Word file downloaded. Layout may shift slightly in Word, so check it before sending.');
   }catch(e){lastError=String(e&&e.message||e).slice(0,200);toast('Couldn’t create the Word file. Check your internet connection and try again.')}
@@ -1479,8 +1599,12 @@ const isDeg=l=>DEG_RE.test(l)&&l.split(/\s+/).length<=12;
 const cap1=t=>t===t.toUpperCase()&&/[A-Z]{2}/.test(t)?t.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase()):t;
 const roleSplit=t=>{const m=t.match(/^(.+?)(?:\s+(?:at|@|-|–|—)\s+|,\s+)(.+)$/);return m?[m[1].trim(),m[2].trim()]:[t,'']};
 const setRange=(o,d,curKey)=>{if(!d)return;o.startM=d.st.M;o.startY=d.st.Y;o.endM=d.en.M;o.endY=d.en.Y;if(curKey)o[curKey]=!!(d.cur||(curKey==='studying'&&d.exp))};
+/* Our own PDF/Word files: readCV marks section headings with this prefix, so headings we don't know
+   (your own sections, like "Leadership") come back as your own sections */
+const HMARK='\u2063§';
 function parseCV(text){
-  const lines=String(text).replace(/\r/g,'').split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
+  text=String(text).slice(0,60000);
+  const lines=text.replace(/\r/g,'').split('\n').slice(0,1500).map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
   const out=blank(),found=[];out.step=1;
   const noMail=text.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,' ');
   const c=out.contact;
@@ -1488,14 +1612,17 @@ function parseCV(text){
   c.phone=((text.match(/(?:\+?88[\s-]?)?01[3-9]\d{2}[\s-]?\d{6}|\+\d{1,3}[\s-]?\d[\d\s-]{7,}\d/)||[''])[0]).trim();
   c.linkedin=((noMail.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/[^\s|,]+/i)||[''])[0]).replace(/^https?:\/\/(www\.)?/i,'');
   c.portfolio=((noMail.replace(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/[^\s|,]+/ig,' ').match(/(?:https?:\/\/)?(?:www\.)?(?:[\w-]+\.)*(?:github\.com|behance\.net|dribbble\.com|[\w-]+\.(?:me|io|dev|xyz|site|portfolio|com\.bd))(?:\/[^\s|,]*)?/i)||[''])[0]).replace(/^https?:\/\/(www\.)?/i,'');
-  let first=lines.findIndex(l=>headOf(l)||headOf((l.match(/^([^:]{3,40}):/)||[])[1]||''));if(first<0)first=Math.min(lines.length,8);
+  const unmark=l=>l.startsWith(HMARK)?l.slice(HMARK.length):l;
+  for(let i=0;i<lines.length;i++){if(lines[i].startsWith(HMARK)&&headOf(unmark(lines[i])))lines[i]=unmark(lines[i])}
+  let first=lines.findIndex(l=>l.startsWith(HMARK)||headOf(l)||headOf((l.match(/^([^:]{3,40}):/)||[])[1]||''));if(first<0)first=Math.min(lines.length,8);
   const top=lines.slice(0,first),isContact=l=>/@|\d{5,}|linkedin|https?:|www\.|\|/.test(l);
   const nameI=top.findIndex(l=>!isContact(l)&&/^[A-Za-z .'\-]{3,40}$/.test(l)&&l.split(/\s+/).length<=5);
   if(nameI>=0){c.name=cap1(top[nameI]);const t=top[nameI+1];if(t&&!isContact(t)&&t.split(/\s+/).length<=7&&!/[.!?]$/.test(t))c.title=t}
   const contactSegs=top.filter(isContact).join(' | ').split(/\s*[|•·]\s*/);
   c.location=(contactSegs.find(x=>/(dhaka|chatt?o?gram|chittagong|sylhet|khulna|rajshahi|barishal|barisal|rangpur|mymensingh|cumilla|comilla|gazipur|narayanganj|bangladesh)/i.test(x)&&!/@|\d{5,}/.test(x))||'').trim();
-  const sec={};let curS=null;
+  const sec={},customs=[];let curS=null;
   for(const l of lines.slice(first)){
+    if(l.startsWith(HMARK)){if(customs.length<3){customs.push({heading:unmark(l),lines:[]});curS='cx'+(customs.length-1);sec[curS]=customs[customs.length-1].lines}else curS=null;continue}
     const h=headOf(l);if(h){curS=h;sec[h]=sec[h]||[];continue}
     const m=l.match(/^([^:]{3,40}):\s*(.+)$/);const h2=m&&headOf(m[1]);
     if(h2&&curS!=='skills'&&!/^(hard|soft|technical)/i.test(m[1])){curS=h2;sec[h2]=sec[h2]||[];sec[h2].push(m[2]);continue}
@@ -1534,6 +1661,9 @@ function parseCV(text){
     for(let l of sec.skills){l=l.replace(BUL_RE,'');const m=l.match(/^([^:]{2,30}):\s*(.+)$/);let items=m?m[2]:l;const isSoft=m&&/soft/i.test(m[1]);
       items.split(/\s*[,•|;]\s*/).map(x=>x.trim()).filter(Boolean).forEach(x=>{(isSoft||(!m&&SOFT.test(x))?soft:hard).push(x)})}
     out.hard=[...new Set(hard)].join(', ');out.soft=[...new Set(soft)].join(', ');if(hard.length||soft.length)found.push('skills')}
+  customs.forEach(cs=>{const ents=entriesOf(cs.lines).map(e=>{const o=newE('custom');o.title=e.title;o.org=e.sub;if(e.d){const d=e.d.en.Y?e.d.en:e.d.st;o.dateM=d.M;o.dateY=d.Y}o.bullets=[...e.lines,...e.bul].join('\n');return o}).filter(filled);
+    const hd=cs.heading===cs.heading.toUpperCase()?cs.heading.toLowerCase().replace(/(^|\s)\S/g,c=>c.toUpperCase()):cs.heading;
+    out.custom.push({heading:hd,entries:ents.length?ents:[newE('custom')]});found.push(hd)});
   if(sec.languages){out.languages=sec.languages.map(l=>l.replace(BUL_RE,'')).join(', ');out.on.languages=true;found.push('languages')}
   if(sec.references){const all=sec.references.join(' ');
     if(/request/i.test(all))out.refMode='request';
@@ -1543,21 +1673,41 @@ function parseCV(text){
     found.push('references')}
   return{data:out,found};
 }
-$('#importFile').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f)return;
-  toast('Reading your CV…');
-  try{
-    const txt=await readCV(f);if(!T(txt)||T(txt).split(/\s+/).length<30)throw new Error('empty');
-    const {data,found}=parseCV(txt);
-    if(!T(data.contact.name)&&found.length<2)throw new Error('none');
-    if(hasAny(D)&&!confirm('Replace the CV on this device with your imported CV? Save a backup first if you want to keep it.'))return;
+/* Import: reading runs with a time limit and shows progress; pdf.js does the heavy work in its worker.
+   Every question is an in-page dialog (a browser confirm() box blocks the whole tab until answered). */
+const withLimit=(pr,ms)=>Promise.race([pr,new Promise((_,rej)=>setTimeout(()=>rej(new Error('slow')),ms))]);
+const IMPORT_ERR={empty:'We couldn’t find text in this file. It may be a scanned image.',none:'We couldn’t find CV details in this file.',slow:'This file took too long to read.',doc:'Old .doc files can’t be read. Save it as .docx or PDF.',type:'This type of file can’t be read. Use a PDF, Word (.docx) or text file.'};
+function importFailed(code){
+  $('#toast').classList.remove('show');
+  openModal(`<h2 id="mtitle">We couldn’t import this CV</h2><p>${esc(IMPORT_ERR[code]||'This file couldn’t be read.')} You can paste your CV text instead and we’ll fill in what we can.</p>
+    <label class="fld full" for="impText"><span>CV text</span><textarea id="impText" rows="7" placeholder="Paste your CV text here"></textarea></label>
+    <div class="mact"><button type="button" class="btn" data-mclose>Cancel</button><button type="button" class="btn main" id="impGo">Import this text</button></div>`);
+  $('#impGo').onclick=()=>{const t=$('#impText').value;closeModal();importText(t)};
+}
+function importText(txt){
+  if(!T(txt)||T(txt).split(/\s+/).length<30)return importFailed('empty');
+  let r;try{r=parseCV(txt)}catch(e){lastError=String(e&&e.message||e).slice(0,200);return importFailed('none')}
+  const {data,found}=r;if(!T(data.contact.name)&&found.length<2)return importFailed('none');
+  const apply=()=>{
     const keep={photo:D.photo,showPhoto:D.showPhoto,tpl:D.tpl};D=merge(data);Object.assign(D,keep);D.step=1;save();
     if(!$('#matcher').hidden){history.replaceState(null,'',location.pathname);setMode('make')}
     renderStep(true);track('import');$('#toast').classList.remove('show');
     openModal(`<h2 id="mtitle">Your CV is imported</h2><p>We filled in: <b>${found.length?esc(['contact details',...found].join(', ')):'contact details'}</b>.</p>
       <p>Every CV is laid out differently, so please go through each step and fix anything that landed in the wrong place. Dates, job titles and company names are worth a quick check.</p>
       <div class="mact"><button type="button" class="btn main" data-mclose>Check my details</button></div>`);
-  }catch(err){toast(err.message==='empty'?'We couldn’t find text in this file. It may be a scanned image, so you’ll need to type your details.':'We couldn’t read this CV. Try a PDF or Word file, or type your details.')}
+  };
+  if(!hasAny(D))return apply();
+  $('#toast').classList.remove('show');
+  confirmModal('Replace the CV on this device with your imported CV?','Save a backup first if you want to keep your current CV. Cancel keeps everything as it is.','Replace my CV',apply);
+}
+$('#importFile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  toast('Reading your CV…');
+  let txt;
+  try{txt=await withLimit(readCV(f,m=>toast(m)),20000)}
+  catch(err){lastError=String(err&&err.message||err).slice(0,200);return importFailed(['empty','slow','doc','type'].includes(err&&err.message)?err.message:'read')}
+  toast('Sorting your details…');await new Promise(r=>setTimeout(r,30));
+  importText(txt);
 };
 
 /* ================= CV & Internship Matcher ================= */
@@ -1591,7 +1741,7 @@ $('#mFile').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   setStatus('Reading your CV…');
   try{
-    const txt=await readCV(f);const w=T(txt)?T(txt).split(/\s+/).length:0;
+    const txt=(await readCV(f)).replaceAll(HMARK,'');const w=T(txt)?T(txt).split(/\s+/).length:0;
     if(w<30)throw new Error(w?'short':'empty');
     M.cv=txt;M.src=f.name;M.mine=false;msave();renderMatcherInputs();
     toast(T(M.jd)?'CV read. Tap “Check my match”.':'CV read. Now paste the internship description.');
@@ -1619,14 +1769,18 @@ async function unzipEntry(buf,name){
   }
   throw new Error('nofile');
 }
-async function readCV(f){
-  const n=f.name.toLowerCase();
+async function readCV(f,progress){
+  const n=f.name.toLowerCase(),say=m=>{if(progress)progress(m)};
   if(n.endsWith('.txt')||f.type==='text/plain')return await f.text();
   if(n.endsWith('.doc'))throw new Error('doc');
   if(n.endsWith('.docx')){
-    const xml=await unzipEntry(await f.arrayBuffer(),'word/document.xml');
+    const buf=await f.arrayBuffer(),xml=await unzipEntry(buf,'word/document.xml');
+    let ours=false;try{ours=/OnePage CV/.test(await unzipEntry(buf,'docProps/core.xml'))}catch(e){}
     const doc=new DOMParser().parseFromString(xml,'application/xml'),W='http://schemas.openxmlformats.org/wordprocessingml/2006/main',out=[];
-    for(const para of doc.getElementsByTagNameNS(W,'p')){let t=para.getElementsByTagNameNS(W,'numPr').length?'• ':'';for(const el of para.getElementsByTagNameNS(W,'*')){if(el.localName==='t')t+=el.textContent;else if(el.localName==='tab')t+=' ';else if(el.localName==='noBreakHyphen')t+='-';else if(el.localName==='br')t+='\n'}out.push(t)}
+    for(const para of doc.getElementsByTagNameNS(W,'p')){if(para.parentNode&&para.parentNode.localName==='hdr')continue;
+      let t=para.getElementsByTagNameNS(W,'numPr').length?'• ':'';for(const el of para.getElementsByTagNameNS(W,'*')){if(el.localName==='t')t+=el.textContent;else if(el.localName==='tab')t+=' ';else if(el.localName==='noBreakHyphen')t+='-';else if(el.localName==='br')t+='\n'}
+      if(ours&&para.getElementsByTagNameNS(W,'pBdr').length&&T(t))t=HMARK+T(t);/* our section headings have a bottom rule */
+      out.push(t)}
     return out.join('\n');
   }
   if(n.endsWith('.pdf')||f.type==='application/pdf'){
@@ -1634,15 +1788,27 @@ async function readCV(f){
     const lib=window.pdfjsLib,bytes=new Uint8Array(await f.arrayBuffer());let pdf=null,lastErr;
     for(const w of PDF_WORKERS){try{lib.GlobalWorkerOptions.workerSrc=w;pdf=await lib.getDocument({data:bytes.slice()}).promise;break}catch(e){lastErr=e}}
     if(!pdf)throw lastErr||new Error('pdf');
-    const lines=[];
-    for(let i=1;i<=Math.min(pdf.numPages,4);i++){
-      const pg=await pdf.getPage(i),tc=await pg.getTextContent(),rows=new Map();
-      for(const it of tc.items){if(!it.str||!it.str.trim())continue;const y=Math.round(it.transform[5]/3)*3;if(!rows.has(y))rows.set(y,[]);rows.get(y).push(it)}
+    let ours=false;try{const md=await pdf.getMetadata();ours=/OnePage CV/.test((md&&md.info&&md.info.Creator)||'')}catch(e){}
+    const lines=[],np=Math.min(pdf.numPages,4);
+    for(let i=1;i<=np;i++){
+      say(np>1?`Reading page ${i} of ${np}…`:'Reading your CV…');
+      const pg=await pdf.getPage(i),tc=await pg.getTextContent(),rows=new Map(),H=pg.getViewport({scale:1}).height,PWd=pg.getViewport({scale:1}).width;
+      /* our section headings sit just above a full-width rule line */
+      const rules=[];if(ours){try{const ol=await pg.getOperatorList(),O=lib.OPS;
+        for(let k=0;k<ol.fnArray.length;k++){if(ol.fnArray[k]!==O.constructPath)continue;const [ops,co]=ol.argsArray[k];let q=0,mx=null;
+          for(const op of ops){if(op===O.moveTo){mx=[co[q],co[q+1]];q+=2}else if(op===O.lineTo){const x=co[q],y=co[q+1];q+=2;if(mx&&Math.abs(y-mx[1])<0.5&&Math.abs(x-mx[0])>PWd*0.5)rules.push(y);mx=[x,y]}
+            else if(op===O.curveTo)q+=6;else if(op===O.curveTo2||op===O.curveTo3||op===O.rectangle)q+=4}}}catch(e){}}
+      for(const it of tc.items){if(!it.str||!it.str.trim())continue;if(ours&&i>1&&it.transform[5]>H-40)continue;/* skip our page-2 header */
+        const y=Math.round(it.transform[5]/3)*3;if(!rows.has(y))rows.set(y,[]);rows.get(y).push(it)}
       [...rows.keys()].sort((a,b)=>b-a).forEach(y=>{
         const r=rows.get(y).sort((a,b)=>a.transform[4]-b.transform[4]);let str='',end=null;
         for(const it of r){const x=it.transform[4];if(end!==null&&x-end>1.5&&!str.endsWith(' '))str+=' ';str+=it.str;end=x+(it.width||0)}
-        lines.push(str.replace(/\s+/g,' ').trim());
+        str=str.replace(/\s+/g,' ').trim();
+        const base=Math.min(...r.map(it=>it.transform[5]));
+        if(ours&&str&&str.length<=60&&rules.some(ry=>ry<base-0.5&&ry>base-9))str=HMARK+str;
+        lines.push(str);
       });
+      await new Promise(res=>setTimeout(res,0));
     }
     return lines.filter(Boolean).join('\n');
   }
@@ -1763,7 +1929,7 @@ function runMatch(){
 $('#mRun').onclick=runMatch;
 $('#mResult').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.maddskill){const w=b.dataset.maddskill;D.hard=T(D.hard)?T(D.hard).replace(/,\s*$/,'')+', '+w:w;save();M.cv=plain(D);msave();renderMatcherInputs();renderCV();toast(`Added "${w}" to your Hard skills`);const y=scrollY;runMatch();scrollTo(0,y);return}
+  if(b.dataset.maddskill){const w=b.dataset.maddskill,h=String(D.hard||'').replace(/[\s,;]+$/,'');D.hard=h?h+', '+w:w;save();M.cv=plain(D);msave();renderMatcherInputs();renderCV();toast(`Added "${w}" to your Hard skills`);const y=scrollY;runMatch();scrollTo(0,y);return}
   if(b.hasAttribute('data-medit')){history.replaceState(null,'',location.pathname);setMode('make');go(1);return}
   if(b.hasAttribute('data-mnew')){history.replaceState(null,'',location.pathname);setMode('make');go(hasAny(D)?D.step||1:1);return}
   if(b.hasAttribute('data-magain')){M.jd='';msave();$('#mJd').value='';$('#mResult').innerHTML='';window.scrollTo(0,0);$('#mJd').focus();return}
