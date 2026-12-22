@@ -225,6 +225,12 @@ details.more>div{padding-bottom:14px}
 .pill.ok{background:var(--okBg);color:var(--ok)}.pill.no{background:var(--warnBg);color:var(--warn)}
 .exlabel{font-size:13px;color:var(--mute)}
 .close{margin-left:auto}
+.zgrp{gap:6px}
+.zb{min-height:40px;padding:6px 12px;font-size:14px;border-radius:12px}
+.zb[aria-pressed=true]{border-color:var(--acc);background:var(--accSoft);color:var(--acc)}
+.ovopts{display:grid;gap:8px;margin-top:4px}
+.ovopts .btn{width:100%;min-height:50px;font-size:15px}
+.ovopts small{display:block;font-size:13px;color:var(--mute);margin:-2px 0 4px}
 .stage{position:relative;width:100%}
 
 /* ---------- the CV page ----------
@@ -240,7 +246,10 @@ details.more>div{padding-bottom:14px}
 .page strong{font-weight:700}
 .cv-h h1{font-size:2em;line-height:1.1;font-weight:700}
 .cv-t{font-size:1.07em;margin-top:.15em}
-.cv-c{font-size:.93em;margin-top:.35em;color:#333;overflow-wrap:anywhere}
+.cv-c{font-size:.93em;margin-top:.35em;color:#333}
+.cv-c .ci{white-space:nowrap}
+.cv-c .ci.brk{white-space:normal}
+.cv-c .seg{white-space:nowrap}
 .cv-c .sep{color:#8a8a8a;padding:0 .4em}
 .cv-s{margin-top:calc(.35em + .7em*var(--g))}
 .cv-s h2{font-size:1em;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding-bottom:.15em;margin-bottom:calc(.2em + .25em*var(--g));border-bottom:1px solid #222}
@@ -301,6 +310,7 @@ details.more>div{padding-bottom:14px}
   body:not(.sheet) .preview{position:absolute;left:-10000px;top:0;width:calc(100vw - 32px);visibility:hidden}
   body.sheet{overflow:hidden}
   body.sheet .preview{position:fixed;inset:0;z-index:50;border-radius:0;border:0;overflow:auto;padding:12px 16px 30px}
+  body.sheet .stage{touch-action:pan-x pan-y}
   .wiz{min-height:calc(100vh - 90px);box-shadow:none}
 }
 @media(max-width:560px){
@@ -313,11 +323,16 @@ details.more>div{padding-bottom:14px}
 @media print{
   @page{size:A4;margin:0}
   html,body{background:#fff!important;overflow:visible!important}
-  .top,.wiz,.phead,.toast{display:none!important}
+  .top,.wiz,.phead,.toast,#toast,.foot,#matcher,.modal,.nav{display:none!important}
+  .page.ex::after{display:none!important;content:none!important}
   .app{display:block;padding:0;margin:0;max-width:none}
   .preview{position:static!important;left:auto!important;visibility:visible!important;width:auto!important;padding:0!important;border:0!important;background:none!important;overflow:visible!important}
-  .stage{height:auto!important}
-  .page{position:static;transform:none!important;box-shadow:none!important;width:210mm;height:auto;min-height:297mm;opacity:1!important}
+  .stage{height:auto!important;width:auto!important}
+  .page{position:static;transform:none!important;box-shadow:none!important;width:210mm;height:297mm;min-height:0;overflow:visible;opacity:1!important;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact;break-after:avoid;page-break-after:avoid}
+  .page.over{height:auto;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+  .page.over .cv-s h2,.page.over .it .row{break-after:avoid;page-break-after:avoid}
+  .page.over li,.page.over .row,.page.over .sub{break-inside:avoid}
 }
 </style>
 </head>
@@ -341,6 +356,7 @@ details.more>div{padding-bottom:14px}
   <section class="preview" id="preview" aria-label="CV preview">
     <div class="phead">
       <b>Live preview</b><span class="pill" id="pill"></span><span class="exlabel" id="exlabel"></span>
+      <span class="zgrp m-only" role="group" aria-label="Zoom"><button type="button" class="btn zb" id="zFit" aria-pressed="true">Fit width</button><button type="button" class="btn zb" id="z100" aria-pressed="false">100%</button></span>
       <button type="button" class="btn close m-only" id="closeSheet">Close</button>
     </div>
     <div class="stage" id="stage"><div class="page t-classic" id="page"><div id="inner"></div></div></div>
@@ -452,7 +468,9 @@ function merge(raw){
   return d;
 }
 let D;try{D=merge(JSON.parse(localStorage.getItem(KEY)||'null'))}catch(e){D=blank()}
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(D));$('#saved').textContent='Saved on this device';if(typeof askPersist==='function')askPersist()}catch(e){toast('Couldn’t save on this device. Your browser may be in private mode or full.')}};
+/* Nothing is written to this device until there's real CV data. Clearing everything removes the saved copy. */
+const save=()=>{try{if(!hasAny(D)){if(localStorage.getItem(KEY)!==null)localStorage.removeItem(KEY);$('#saved').textContent='';return}
+  localStorage.setItem(KEY,JSON.stringify(D));$('#saved').textContent='Saved on this device';if(typeof askPersist==='function')askPersist()}catch(e){toast('Couldn’t save on this device. Your browser may be in private mode or full.')}};
 
 /* ---------- CV content ---------- */
 const lines=t=>String(t||'').split('\n').map(l=>l.replace(/^\s*[-•*▪●]\s*/,'').trim()).filter(Boolean);
@@ -464,8 +482,17 @@ function sentences(par){
     if(ABBR.test(last)||/^(?:[a-z]\.){2,}$/i.test(last))continue;out.push(chunk);start=m.index+m[0].length}
   out.push(par.slice(start));return out;
 }
-const tidy=t=>{t=t.replace(/\s+/g,' ').trim().replace(/[.;,:]+$/,'').trim();return t?t.charAt(0).toUpperCase()+t.slice(1):''};
-const bulletize=t=>String(t||'').replace(/\s*[•▪●◦]\s*/g,'\n').split('\n').map(l=>l.replace(/^\s*(?:[-*–—>]|\d{1,2}[.)])\s+/,'').trim()).filter(Boolean).flatMap(sentences).map(tidy).filter(x=>x&&!/^\d{1,2}[.)]?$/.test(x));
+/* Keeps a final full stop the user typed; drops stray ; , : at the end */
+const tidy=t=>{t=t.replace(/\s+/g,' ').trim().replace(/[;,:]+$/,'').trim();return t?t.charAt(0).toUpperCase()+t.slice(1):''};
+/* One point per line. A line is never split into several points, except:
+   - inline bullet symbols (• ▪ ● ◦) always start a new point
+   - text pasted as one paragraph (no line breaks, 3+ sentences) becomes one point per sentence */
+const bulletize=t=>{
+  const raw=String(t||''),sym=/[•▪●◦]/.test(raw);
+  const ls=raw.replace(/\s*[•▪●◦]\s*/g,'\n').split('\n').map(l=>l.replace(/^\s*(?:[-*–—>]|\d{1,2}[.)])\s+/,'').trim()).filter(Boolean);
+  const para=!sym&&ls.length===1&&!/\n/.test(raw.trim())&&sentences(ls[0]).length>=3;
+  return(para?sentences(ls[0]):ls).map(tidy).filter(x=>x&&!/^\d{1,2}[.)]?$/.test(x));
+};
 const HASNUM=/\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|dozens?|hundreds?|thousands?|lakhs?|millions?|twice|double[ds]?|tripled?|half)\b/i;
 const IDEAS=`<ul><li><b>How many?</b> people, events, posts, clients, followers</li><li><b>How much?</b> budget, sales, money raised (BDT)</li><li><b>What changed?</b> grew by %, saved hours, cut costs</li><li><b>How often?</b> weekly, per month, 12 live shows</li><li><b>What rank?</b> 1st of 40 teams, top 10%</li></ul>`;
 function numHelpHTML(text){
@@ -512,12 +539,14 @@ function itemTxt(x){
   if(x.p!=null)return x.p;if(x.sk)return x.sk[0]+': '+x.sk[1];
   return[x.title+(x.inline?', '+x.inline:'')+(x.date?' | '+x.date:''),subOf(x),x.line||'',...(x.ul||[]).map(l=>'• '+l)].filter(Boolean).join('\n');
 }
-const contactLine=d=>{const c=d.contact;return[c.phone,c.email,c.location,c.linkedin,c.portfolio].map(T).filter(Boolean)};
+const CKEYS=['phone','email','location','linkedin','portfolio'];
+const contactItems=d=>CKEYS.map(k=>[k,T(d.contact[k])]).filter(x=>x[1]);
+const contactLine=d=>contactItems(d).map(x=>x[1]);
 function cvHTML(d){
-  const c=d.contact,cl=contactLine(d),S=sections(d);
+  const c=d.contact,cl=contactItems(d),S=sections(d);
   const pic=d.photo&&d.showPhoto?`<img class="cv-photo" src="${esc(d.photo)}" alt="">`:'';
-  let h=`<header class="cv-h${pic?' has-photo':''}"><div class="cv-id"><h1>${T(c.name)?esc(c.name):'<span class="ph">Your Name</span>'}</h1>${T(c.title)?`<p class="cv-t">${esc(c.title)}</p>`:''}${cl.length?`<p class="cv-c">${cl.map(esc).join('<span class="sep">|</span>')}</p>`:''}</div>${pic}</header>`;
-  for(const s of ORDER(d)){const it=S[s];if(it&&it.length)h+=`<section class="cv-s"><h2>${esc(secTitle(d,s))}</h2>${it.map(itemHTML).join('')}</section>`}
+  let h=`<header class="cv-h${pic?' has-photo':''}"><div class="cv-id"><h1>${T(c.name)?esc(c.name):'<span class="ph">Your Name</span>'}</h1>${T(c.title)?`<p class="cv-t">${esc(c.title)}</p>`:''}${cl.length?`<p class="cv-c">${cl.map(([k,v])=>`<span class="ci" data-k="${k}">${esc(v)}</span>`).join('<span class="sep">|</span><wbr>')}</p>`:''}</div>${pic}</header>`;
+  for(const s of ORDER(d)){const it=S[s];if(it&&it.length)h+=`<section class="cv-s" data-s="${s}"><h2>${esc(secTitle(d,s))}</h2>${it.map(itemHTML).join('')}</section>`}
   return h;
 }
 function plain(d){
@@ -683,6 +712,8 @@ function fit(){
   const over=()=>inner.offsetHeight-avail();
   while(over()>0.5&&g>0){g=Math.max(0,Math.round((g-0.1)*10)/10);page.style.setProperty('--g',g)}
   while(over()>0.5&&k>KMIN){k=Math.max(KMIN,Math.round((k-0.01)*1000)/1000);page.style.setProperty('--k',k)}
+  if(wideContact()&&!fit.again){fit.again=true;try{return fit()}finally{fit.again=false}}
+  tidyContact();
   const ov=over();fits=ov<=1;
   overLines=fits?0:Math.max(1,Math.ceil(ov/(parseFloat(getComputedStyle(page).fontSize)*1.3)));
   page.classList.toggle('over',!fits);
@@ -690,10 +721,25 @@ function fit(){
   const fl=$('#fitline');
   if(fl){fl.className='fitline '+(fits?'ok':'no');fl.innerHTML=fits?'✓ Fits on one page':`Your CV is about ${overLines} line${overLines>1?'s':''} too long<small>Text is already at the smallest readable size (10pt). Remove a few older points, your school entry, or an optional section.</small>`}
 }
+/* Contact items never break inside. Only an item wider than the whole line may break, and only after "/" or "." */
+function wideContact(){
+  const c=inner.querySelector('.cv-c');if(!c)return false;let any=false;
+  c.querySelectorAll('.ci:not(.brk)').forEach(x=>{if(x.offsetWidth>c.clientWidth+0.5){const t=x.textContent;x.classList.add('brk');
+    x.innerHTML=t.split(/(?<=[\/.])/).map(p=>`<span class="seg">${esc(p)}</span>`).join('<wbr>');any=true}});
+  return any;
+}
+/* A separator left at the end of a wrapped line is hidden */
+function tidyContact(){
+  const c=inner.querySelector('.cv-c');if(!c)return;
+  const items=[...c.querySelectorAll('.ci')];
+  c.querySelectorAll('.sep').forEach((s,i)=>{s.style.visibility='';const a=items[i],b=items[i+1];if(!a||!b)return;
+    const ra=[...a.getClientRects()].pop(),rb=b.getClientRects()[0];if(ra&&rb&&rb.top>ra.top+2)s.style.visibility='hidden'});
+}
+let zoom=0,curS=1;/* zoom 0 = fit width (phone preview sheet only) */
 function scale(){
   const w=stage.clientWidth;if(!w)return;
-  const s=Math.min(1,w/794);
-  page.style.transform=`scale(${s})`;page.style.left=s<1?'0px':((w-794)/2)+'px';
+  const fitS=Math.min(1,w/794),s=document.body.classList.contains('sheet')&&zoom?zoom:fitS;curS=s;
+  page.style.transform=`scale(${s})`;page.style.left=Math.max(0,(w-794*s)/2)+'px';
   stage.style.height=(Math.max(1123,inner.offsetHeight+(1123-avail()))*s)+'px';
 }
 const ro=new ResizeObserver(scale);ro.observe(stage);
@@ -875,8 +921,8 @@ function checks(){
     [edu.length&&edu.every(x=>T(x.result)),edu.length?'Results (CGPA / GPA) added for every qualification':'Add your education',2],
     [!bul.length||bul.filter(b=>HASNUM.test(b)).length>=Math.ceil(bul.length/2),bul.length?`Most points show results with numbers (${bul.filter(b=>HASNUM.test(b)).length} of ${bul.length} do)`:'Points show results with numbers',3],
     [dated,'Jobs and activities have start dates',3],
-    [T(D.hard),'Hard skills added',6],[fits,'Fits on one page',2]];
-  box.innerHTML=L.map(([ok,t,st])=>`<li class="${ok?'ok':'no'}">${ok?esc(t):`<span>${esc(t)} <button type="button" class="link" data-go="${st}" style="min-height:0;padding:0 4px">Fix</button></span>`}</li>`).join('');
+    [T(D.hard),'Hard skills added',6],[fits,'Fits on one page','ov']];
+  box.innerHTML=L.map(([ok,t,st])=>`<li class="${ok?'ok':'no'}">${ok?esc(t):`<span>${esc(t)} <button type="button" class="link" ${st==='ov'?'data-overflow':`data-go="${st}"`} style="min-height:0;padding:0 4px">Fix</button></span>`}</li>`).join('');
 }
 
 /* ---------- events ---------- */
@@ -899,7 +945,7 @@ W.addEventListener('change',e=>{
   const t=e.target;
   if(t.tagName==='TEXTAREA'&&t.dataset.k==='bullets'){
     const before=t.value.split('\n').filter(l=>l.trim()).length,list=bulletize(t.value);
-    if(list.length>before){t.value=list.join('\n');A(t.dataset.s)[+t.dataset.i].bullets=t.value;save();renderCV();const nh=document.getElementById(`nh-${t.dataset.s}-${t.dataset.i}`);if(nh){const r=numHelpHTML(t.value);nh.className='numhelp '+r.c;nh.innerHTML=r.h}toast(`Split into ${list.length} bullet points. Edit them any time.`)}
+    if(list.length>before){/* a split really happened */t.value=list.join('\n');A(t.dataset.s)[+t.dataset.i].bullets=t.value;save();renderCV();const nh=document.getElementById(`nh-${t.dataset.s}-${t.dataset.i}`);if(nh){const r=numHelpHTML(t.value);nh.className='numhelp '+r.c;nh.innerHTML=r.h}toast(`Split into ${list.length} bullet points. Edit them any time.`)}
     return;
   }
   if(t.dataset.s&&t.dataset.k&&STRUCT.includes(t.dataset.k)){A(t.dataset.s)[+t.dataset.i][t.dataset.k]=t.type==='checkbox'?t.checked:t.value;save();const y=scrollY;renderStep();scrollTo(0,y);return}
@@ -909,6 +955,7 @@ W.addEventListener('change',e=>{
 });
 W.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(b.hasAttribute('data-overflow')){openOverflow(null);return}
   if(b.dataset.go!=null){go(+b.dataset.go);return}
   if(b.hasAttribute('data-peek')){openSheet();return}
   if(b.dataset.photo==='pick'){$('#photoFile').click();return}
@@ -930,7 +977,7 @@ W.addEventListener('click',e=>{
   if(b.hasAttribute('data-import')){$('#importFile').click();return}
   if(b.id==='backup2')return doBackup();
   if(b.id==='sendDevice')return openShare();
-  if(b.id==='printBtn')return printPDF();
+  if(b.id==='printBtn')return printPDF(false);
   if(b.dataset.tpl){D.tpl=b.dataset.tpl;save();document.querySelectorAll('[data-tpl]').forEach(x=>x.setAttribute('aria-pressed',x===b));renderCV();return}
   if(b.id==='pdf')return doPDF(b);
   if(b.id==='copy')return doCopy();
@@ -941,8 +988,24 @@ $('#next').onclick=()=>go(D.step+1);
 $('#back').onclick=()=>go(D.step-1);
 $('#peek').onclick=openSheet;
 $('#closeSheet').onclick=closeSheet;
-function openSheet(){document.body.classList.add('sheet');requestAnimationFrame(()=>{fit();scale()})}
-function closeSheet(){document.body.classList.remove('sheet')}
+function openSheet(){document.body.classList.add('sheet');requestAnimationFrame(()=>{fit();setZoom(0)})}
+function closeSheet(){document.body.classList.remove('sheet');scale()}
+/* Phone preview: Fit width / 100% buttons and pinch to zoom inside the sheet */
+const pv=$('#preview');
+function setZoom(z,cx,cy){
+  const r=page.getBoundingClientRect(),old=curS;
+  zoom=z;$('#zFit').setAttribute('aria-pressed',String(!z));$('#z100').setAttribute('aria-pressed',String(z===1));scale();
+  if(cx!=null){const r2=page.getBoundingClientRect();pv.scrollLeft+=r2.left+(cx-r.left)/old*curS-cx;pv.scrollTop+=r2.top+(cy-r.top)/old*curS-cy}
+}
+$('#zFit').onclick=()=>setZoom(0);
+$('#z100').onclick=()=>setZoom(zoom===1?0:1);
+const ptrs=new Map();let pinch=null;
+stage.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch'||!document.body.classList.contains('sheet'))return;ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y)||1,s:curS}}});
+stage.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});if(!pinch||ptrs.size!==2)return;
+  const [a,b]=[...ptrs.values()],fitS=Math.min(1,stage.clientWidth/794);let z=Math.max(fitS,Math.min(3,pinch.s*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d));
+  setZoom(z-fitS<0.01?0:z,(a.x+b.x)/2,(a.y+b.y)/2)});
+['pointerup','pointercancel','pointerleave'].forEach(t=>stage.addEventListener(t,e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null}));
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!modal.hidden)closeModal();else closeSheet()}});
 matchMedia('(min-width:961px)').addEventListener('change',m=>{if(m.matches)closeSheet();requestAnimationFrame(scale)});
 
@@ -959,9 +1022,10 @@ const fname=ext=>{const n=T(D.contact.name).replace(/[^\w\- ]+/g,'').trim().repl
 function downloadBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
 function busy(btn,on,label){if(!btn)return;if(on){btn.dataset.l=btn.textContent;btn.textContent=label||'Preparing…';btn.disabled=true}else{btn.textContent=btn.dataset.l||btn.textContent;btn.disabled=false}}
 const oldTitle=document.title;
-function printPDF(){
+function printPDF(allow2){
   if(!hasAny(D)){toast('Add your details first');return}
-  renderCV();const n=T(D.contact.name);document.title=n?`${n} CV`:'CV';
+  renderCV();if(!fits&&!allow2)return openOverflow('print',two=>printPDF(two));
+  const n=T(D.contact.name);document.title=n?`${n} CV`:'CV';
   toast('Choose “Save as PDF” in the print window');
   setTimeout(()=>window.print(),350);
 }
@@ -985,22 +1049,62 @@ function textImage(str,cs,w,h,ratio,ls){
     return c.toDataURL('image/png')}catch(e){return null}
 }
 const rgb=c=>(c.match(/[\d.]+/g)||[0,0,0]).slice(0,3).map(Number);
+/* Splits [s,e) of a text node into runs the PDF fonts can write (ok) and runs they can't (drawn as pictures).
+   Spaces join the run they sit in and are trimmed from run ends. */
+function runsOf(txt,s,e){
+  const out=[];let cur=null;
+  for(let i=s;i<e;){const cp=txt.codePointAt(i),ch=String.fromCodePoint(cp),n=ch.length;
+    if(/\s/.test(ch)){if(cur)cur.b=i+n;i+=n;continue}
+    const ok=WINANSI.test(ch);
+    if(cur&&cur.ok===ok)cur.b=i+n;else{cur={ok,a:i,b:i+n};out.push(cur)}
+    i+=n;
+  }
+  for(const r of out){while(r.b>r.a&&/\s/.test(txt[r.b-1]))r.b--}
+  return out;
+}
+/* Fits the content into pages. One page when it fits. Otherwise breaks only between whole lines,
+   keeps the same top/bottom margins on every page, and never ends a page with a heading or an entry title. */
+function pager(P){
+  const pcs=getComputedStyle(page),padT=parseFloat(pcs.paddingTop),padB=parseFloat(pcs.paddingBottom);
+  const starts=[-Infinity],offs=[0];
+  if(!fits){
+    const iv=[],top=y=>y-P.top,add=(r,keep)=>{if(r.width>0&&r.height>0)iv.push({t:top(r.top),b:top(r.bottom),keep})};
+    const tw=document.createTreeWalker(inner,NodeFilter.SHOW_TEXT);let n;
+    while((n=tw.nextNode())){if(!n.data.trim())continue;const keep=!!n.parentElement.closest('.cv-s>h2,.it>.row');
+      const r=document.createRange();r.selectNodeContents(n);for(const x of r.getClientRects())add(x,keep)}
+    inner.querySelectorAll('img').forEach(img=>add(img.getBoundingClientRect(),false));
+    inner.querySelectorAll('.cv-s>h2').forEach(h=>add(h.getBoundingClientRect(),true));
+    iv.sort((a,b)=>a.t-b.t);
+    const B=[];for(const x of iv){const l=B[B.length-1];if(l&&x.t<l.b-0.5){l.b=Math.max(l.b,x.b);l.keep=l.keep||x.keep}else B.push(Object.assign({},x))}
+    const lim=P.height-padB;let first=0,off=0;
+    for(let k=0;k<B.length;k++){
+      if(B[k].b-off<=lim+0.25)continue;
+      let brk=k;while(brk-1>first&&B[brk-1].keep)brk--;
+      if(brk<=first)continue;/* one block taller than a page: nothing better to do */
+      off=B[brk].t-padT;starts.push(B[brk].t);offs.push(off);first=brk;k=brk-1;
+    }
+  }
+  return{starts,offs,pageOf:y=>{let i=starts.length-1;while(i>0&&y<starts[i]-0.01)i--;return i}};
+}
 async function buildPDF(){
   await loadAny(JSPDF_URL,()=>window.jspdf&&window.jspdf.jsPDF);
   const {jsPDF}=window.jspdf;
   const doc=new jsPDF({unit:'pt',format:'a4',compress:true});
   doc.setProperties({title:(T(D.contact.name)||'My')+' CV',author:T(D.contact.name),creator:'OnePage CV'});
-  const PW=595.28,PH=841.89,pxpt=PW/794,fam=D.tpl==='classic'?'times':'helvetica';
+  const PW=595.28,pxpt=PW/794,fam=D.tpl==='classic'?'times':'helvetica';
   const oldT=page.style.transform;page.style.transform='none';
   try{
-    const P=page.getBoundingClientRect(),f=PW/P.width;
-    const place=y=>{const idx=Math.max(0,Math.floor(y/PH));while(doc.getNumberOfPages()<=idx)doc.addPage();doc.setPage(idx+1);return y-idx*PH+(idx?34:0)};
-    inner.querySelectorAll('img').forEach(img=>{const r=img.getBoundingClientRect();if(!r.width)return;const y=place((r.top-P.top)*f);doc.addImage(img.src,'JPEG',(r.left-P.left)*f,y,r.width*f,r.height*f)});
-    inner.querySelectorAll('*').forEach(el=>{const cs=getComputedStyle(el),bw=parseFloat(cs.borderBottomWidth);if(bw>0&&cs.borderBottomStyle!=='none'){const r=el.getBoundingClientRect();const y=place((r.bottom-P.top)*f-bw*pxpt/2);doc.setDrawColor(...rgb(cs.borderBottomColor));doc.setLineWidth(bw*pxpt);doc.line((r.left-P.left)*f,y,(r.right-P.left)*f,y)}});
+    const P=page.getBoundingClientRect(),f=PW/P.width,top=y=>y-P.top,X=x=>(x-P.left)*f;
+    const pg=pager(P);
+    /* yPx: where to draw (px from the page top); ref: the top of the line or box it belongs to, which picks the page */
+    const place=(yPx,ref)=>{const i=pg.pageOf(ref==null?yPx:ref);while(doc.getNumberOfPages()<=i)doc.addPage();doc.setPage(i+1);return(yPx-pg.offs[i])*f};
+    inner.querySelectorAll('img').forEach(img=>{const r=img.getBoundingClientRect();if(!r.width)return;const y=place(top(r.top));doc.addImage(img.src,/^data:image\/png/i.test(img.src)?'PNG':'JPEG',X(r.left),y,r.width*f,r.height*f)});
+    inner.querySelectorAll('*').forEach(el=>{const cs=getComputedStyle(el),bw=parseFloat(cs.borderBottomWidth);if(bw>0&&cs.borderBottomStyle!=='none'){const r=el.getBoundingClientRect();const y=place(top(r.bottom)-bw/2,top(r.top));doc.setDrawColor(...rgb(cs.borderBottomColor));doc.setLineWidth(bw*pxpt);doc.line(X(r.left),y,X(r.right),y)}});
     const tw=document.createTreeWalker(inner,NodeFilter.SHOW_TEXT);let node;
     while((node=tw.nextNode())){
       const txt=node.data;if(!txt.trim())continue;
-      const el=node.parentElement,cs=getComputedStyle(el);
+      const el=node.parentElement;if(el.classList.contains('sep')&&el.style.visibility==='hidden')continue;/* separator at a line end */
+      const cs=getComputedStyle(el);
       const bold=parseInt(cs.fontWeight,10)>=600,ital=cs.fontStyle==='italic';
       doc.setFont(fam,bold&&ital?'bolditalic':bold?'bold':ital?'italic':'normal');
       doc.setFontSize(parseFloat(cs.fontSize)*pxpt);doc.setTextColor(...rgb(cs.color));
@@ -1009,16 +1113,31 @@ async function buildPDF(){
       while((m=re.exec(txt))){
         const r=document.createRange();r.setStart(node,m.index);r.setEnd(node,m.index+m[0].length);
         const rs=[...r.getClientRects()].filter(x=>x.width>0);
-        if(rs.length===1)words.push({t:m[0],r:rs[0]});
-        else if(rs.length>1){let cur=null;for(let q=0;q<m[0].length;q++){const rr=document.createRange();rr.setStart(node,m.index+q);rr.setEnd(node,m.index+q+1);const c=rr.getClientRects()[0];if(!c)continue;if(cur&&Math.abs(c.top-cur.r.top)<2)cur.t+=m[0][q];else{cur={t:m[0][q],r:c,glue:!!cur};words.push(cur)}}}
+        if(rs.length===1)words.push({r:rs[0],s:m.index,e:m.index+m[0].length});
+        else if(rs.length>1){let cur=null;for(let q=0;q<m[0].length;q++){const rr=document.createRange();rr.setStart(node,m.index+q);rr.setEnd(node,m.index+q+1);const c=rr.getClientRects()[0];if(!c)continue;
+          if(cur&&Math.abs(c.top-cur.r.top)<2)cur.e=m.index+q+1;else{cur={r:c,glue:!!cur,s:m.index+q,e:m.index+q+1};words.push(cur)}}}
       }
+      /* Each visual line is written run by run: text the PDF fonts can encode stays real text,
+         and only the other words (like Bangla) become pictures, each at its measured spot */
       let line=null;
-      const flush=()=>{if(!line)return;const str=upper?line.t.toUpperCase():line.t;const yTop=(line.r.top-P.top)*f,h=line.r.height*f;
-        if(!WINANSI.test(str)){const wpx=line.right-line.r.left,img=textImage(str,cs,wpx,line.r.height,ratio,ls);if(img){const y=place(yTop);doc.addImage(img,'PNG',(line.r.left-P.left)*f,y,wpx*f,h)}line=null;return}
-        const y=place(yTop+h*ratio);doc.text(str,(line.r.left-P.left)*f,y,ls?{charSpace:ls*pxpt}:{});line=null};
-      for(const w of words){if(line&&!w.glue&&Math.abs(w.r.top-line.r.top)<2){line.t+=' '+w.t;line.right=Math.max(line.right,w.r.right)}else{flush();line={t:w.t,r:w.r,right:w.r.right}}}
+      const flush=()=>{if(!line)return;const L=line;line=null;const yT=top(L.r.top),h=L.r.height;
+        for(const run of runsOf(txt,L.s,L.e)){
+          let str=txt.slice(run.a,run.b).replace(/\s+/g,' ');if(upper)str=str.toUpperCase();if(!str)continue;
+          const rr=document.createRange();rr.setStart(node,run.a);rr.setEnd(node,run.b);
+          const rects=[...rr.getClientRects()].filter(x=>x.width>0&&x.bottom>L.r.top+1&&x.top<L.r.bottom-1);if(!rects.length)continue;
+          const left=Math.min(...rects.map(x=>x.left)),right=Math.max(...rects.map(x=>x.right));
+          if(run.ok){const y=place(yT+h*ratio,yT);doc.text(str,X(left),y,ls?{charSpace:ls*pxpt}:{})}
+          else{const img=textImage(str,cs,right-left,L.r.height,ratio,ls);if(img){const y=place(yT,yT);doc.addImage(img,'PNG',X(left),y,(right-left)*f,h*f)}}
+        }};
+      for(const w of words){if(line&&!w.glue&&Math.abs(w.r.top-line.r.top)<2)line.e=w.e;else{flush();line={r:w.r,s:w.s,e:w.e}}}
       flush();
     }
+    /* Clickable email, LinkedIn and portfolio */
+    inner.querySelectorAll('.cv-c .ci[data-k]').forEach(el=>{
+      const k=el.dataset.k,v=T(el.textContent);if(!v||!['email','linkedin','portfolio'].includes(k))return;
+      const url=k==='email'?'mailto:'+v:(/^https?:\/\//i.test(v)?v:'https://'+v);
+      for(const r of el.getClientRects()){if(!r.width)continue;const y=place(top(r.top));doc.link(X(r.left),y,r.width*f,r.height*f,{url})}
+    });
   }finally{page.style.transform=oldT;scale()}
   return doc;
 }
@@ -1028,60 +1147,117 @@ async function fontsReady(){
   try{await Promise.all(['400 14px','700 14px','italic 400 14px'].map(w=>document.fonts.load(`${w} ${fam}`)))}catch(e){}
   return document.fonts.check(`14px ${fam}`)&&document.fonts.check(`700 14px ${fam}`);
 }
-async function doPDF(btn){
+async function doPDF(btn,allow2){
   if(!hasAny(D)){toast('Add your details first');return}
+  renderCV();if(!fits&&!allow2)return openOverflow('pdf',two=>doPDF($('#pdf')||btn,two));
   busy(btn,true,'Creating your PDF…');
   try{
     if(!(await fontsReady()))throw new Error('fonts');
-    renderCV();const doc=await buildPDF();
+    renderCV();const doc=await buildPDF(),n=doc.getNumberOfPages();
     downloadBlob(doc.output('blob'),fname('pdf'));
-    toast('PDF downloaded. Check your Downloads folder.');afterDownload('pdf');
-  }catch(e){toast('Couldn’t create the PDF directly here, so opening the print method');printPDF()}
+    toast(n>1?`${n}-page PDF downloaded. Check your Downloads folder.`:'PDF downloaded. Check your Downloads folder.');afterDownload('pdf',n);
+  }catch(e){lastError=String(e&&e.message||e).slice(0,200);toast('Couldn’t create the PDF directly here, so opening the print method');printPDF(true)}
   finally{busy(btn,false)}
 }
 
+/* Too long for one page: offer real fixes first (each one is tested), never a silent 2-page file */
+const SEC_STEP={objective:1,education:2,experience:3,activities:4,achievements:5,skills:6,projects:7,certifications:7,languages:7,references:8};
+function fitsWith(ch){const old={};for(const k in ch)old[k]=D[k];Object.assign(D,ch);renderCV();const ok=fits;Object.assign(D,old);renderCV();return ok}
+function biggestStep(){
+  const by={};inner.querySelectorAll('.cv-s[data-s]').forEach(x=>{const k=x.dataset.s,st=isC(k)?7:SEC_STEP[k]||7;by[st]=(by[st]||0)+x.offsetHeight});
+  const best=Object.entries(by).sort((a,b)=>b[1]-a[1])[0];return best?+best[0]:1;
+}
+function openOverflow(kind,act){
+  renderCV();if(fits){if(act)act(false);return}
+  const n=overLines,lines=`${n} line${n>1?'s':''}`,verb=kind==='print'?'print on':'download as';
+  const canC=D.tpl!=='compact'&&fitsWith({tpl:'compact'}),canP=!!(D.photo&&D.showPhoto)&&fitsWith({showPhoto:false}),st=biggestStep();
+  const two=kind==='print'?'Print 2 pages anyway':'Download 2 pages anyway';
+  openModal(`<h2 id="mtitle">Your CV is longer than one page</h2>
+    <p>Your CV is about ${lines} too long and will ${verb} 2 pages.</p>
+    <div class="ovopts">
+      ${canC?`<button type="button" class="btn main" data-ov="compact">Try Compact layout</button><small>Tighter spacing. With it, your CV fits on one page.</small>`:''}
+      ${canP?`<button type="button" class="btn${canC?'':' main'}" data-ov="photo">Hide photo</button><small>With the photo hidden, your CV fits on one page.</small>`:''}
+      <button type="button" class="btn${canC||canP?'':' main'}" data-ov="edit">Edit my CV</button><small>Shorten ${esc(STEPS[st].t)}, which takes the most space.</small>
+      ${kind?`<button type="button" class="btn" data-ov="two">${two}</button>`:'<button type="button" class="btn" data-mclose>Close</button>'}
+    </div>`);
+  const keep=()=>{const y=scrollY;renderStep();scrollTo(0,y)};
+  mbody.querySelectorAll('[data-ov]').forEach(b=>b.onclick=()=>{
+    const o=b.dataset.ov;closeModal();
+    if(o==='compact'){D.tpl='compact';save();keep();toast('Switched to Compact. Your CV now fits on one page.');if(act)act(false)}
+    else if(o==='photo'){D.showPhoto=false;save();keep();toast('Photo hidden. Your CV now fits on one page.');if(act)act(false)}
+    else if(o==='edit'){closeSheet();go(st)}
+    else if(o==='two'&&act)act(true);
+  });
+}
+
 /* Word (.docx) built from the CV data, with real Word bullets and headings */
-async function doDOCX(btn){
+/* The photo goes into Word as real PNG bytes (Word files name every image .png) */
+function photoPNG(src){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0);
+  c.toBlob(b=>b?b.arrayBuffer().then(a=>res(new Uint8Array(a)),rej):rej(new Error('png')),'image/png')};im.onerror=()=>rej(new Error('photo'));im.src=src})}
+async function doDOCX(btn,allow2){
   if(!hasAny(D)){toast('Add your details first');return}
+  renderCV();if(!fits&&!allow2)return openOverflow('docx',two=>doDOCX($('#docx')||btn,two));
+  const pages=fits?1:2;
   busy(btn,true,'Creating Word file…');
   try{
     await loadAny(DOCX_URL,()=>window.docx&&window.docx.Document);const X=window.docx;
     const S=sections(D),c=D.contact,serif=D.tpl==='classic',modern=D.tpl==='modern',font=serif?'Times New Roman':'Arial';
     const hc=modern?'1D3F8F':'222222';
     const k=+page.style.getPropertyValue('--k')||1,g=+page.style.getPropertyValue('--g');const G=isNaN(g)?1:g,cmp=D.tpl==='compact';
-    const MT=Math.round(((cmp?24:28)+(cmp?14:18)*G)*15),M=Math.round(((cmp?32:36)+(cmp?14:18)*G)*15),TW=11906-2*M;
+    /* Margins never go below 10mm top/bottom and 11mm left/right, even with the tightest spacing */
+    const MT=Math.max(567,Math.round(((cmp?24:28)+(cmp?14:18)*G)*15)),M=Math.max(624,Math.round(((cmp?32:36)+(cmp?14:18)*G)*15)),TW=11906-2*M;
     const SZ=Math.max(20,Math.round(21*k)),LINE=Math.round(240*((cmp?1.14:1.2)+(cmp?.14:.18)*G)/1.15),BEF=Math.round(60+140*G);
     const pic=D.photo&&D.showPhoto;
     const R=(text,o)=>new X.TextRun(Object.assign({text},o||{}));
     const Pg=(children,o)=>new X.Paragraph(Object.assign({children},o||{}));
     const al=serif&&!pic?X.AlignmentType.CENTER:X.AlignmentType.LEFT;
-    const kids=[];
-    const head=[];
-    if(pic){const b=atob(D.photo.split(',')[1]);const u8=Uint8Array.from(b,ch=>ch.charCodeAt(0));
-      head.push(new X.ImageRun({data:u8,transformation:{width:84,height:105},floating:{horizontalPosition:{relative:X.HorizontalPositionRelativeFrom.MARGIN,align:X.HorizontalPositionAlign.RIGHT},verticalPosition:{relative:X.VerticalPositionRelativeFrom.PARAGRAPH,offset:0},wrap:{type:X.TextWrappingType.SQUARE,side:X.TextWrappingSide.LEFT},margins:{left:114300}}}))}
-    head.push(R(T(c.name)||'Your Name',{bold:true,size:Math.round(SZ*(cmp?1.8:2)),color:modern?'1D3F8F':undefined}));
-    kids.push(Pg(head,{alignment:al,spacing:{after:40}}));
-    if(T(c.title))kids.push(Pg([R(T(c.title),{size:23})],{alignment:al,spacing:{after:20}}));
-    const cl=contactLine(D);if(cl.length)kids.push(Pg([R(cl.join('  |  '),{size:19,color:'333333'})],{alignment:al,spacing:{after:pic?600:120}}));
+    const kids=[],head=[];
+    head.push(Pg([R(T(c.name)||'Your Name',{bold:true,size:Math.round(SZ*(cmp?1.8:2)),color:modern?'1D3F8F':undefined})],{alignment:al,spacing:{after:40}}));
+    if(T(c.title))head.push(Pg([R(T(c.title),{size:23})],{alignment:al,spacing:{after:20}}));
+    /* Contact: items are packed into lines here, so Word never has to break inside a phone number, email or link.
+       Inside an item, spaces and hyphens are non-breaking as a second safeguard. */
+    const PCW=1500,lineW=(pic?TW-PCW:TW)/20*96/72*0.97;/* twips -> px, with a little slack */
+    const cl=contactLine(D);
+    if(cl.length){
+      const cx=document.createElement('canvas').getContext('2d');cx.font=`9.5pt ${serif?'Tinos':'Arimo'}`;const wd=t=>cx.measureText(t).width;
+      const SEP='  |  ',ls=[];let cur=[];
+      for(const v of cl){if(cur.length&&wd([...cur,v].join(SEP))>lineW){ls.push(cur);cur=[]}cur.push(v)}if(cur.length)ls.push(cur);
+      const o={size:19,color:'333333'},runs=[];
+      const keep=v=>{const parts=v.replace(/ /g,' ').split('-'),ch=[];parts.forEach((p,i)=>{if(i)ch.push(new X.NoBreakHyphen());if(p)ch.push(p)});return new X.TextRun(Object.assign({children:ch},o))};
+      ls.forEach((line,li)=>line.forEach((v,i)=>{if(i)runs.push(R(SEP,o));else if(li)runs.push(new X.TextRun(Object.assign({break:1},o)));runs.push(keep(v))}));
+      head.push(Pg(runs,{alignment:al,spacing:{after:120}}));
+    }
+    if(pic){
+      /* Borderless 2-column table: name, title and contact on the left, photo on the right, both top-aligned */
+      const png=await photoPNG(D.photo);
+      const NB={style:X.BorderStyle.NONE,size:0,color:'auto'},cellB={top:NB,bottom:NB,left:NB,right:NB},zero={top:0,bottom:0,left:0,right:0};
+      kids.push(new X.Table({width:{size:TW,type:X.WidthType.DXA},columnWidths:[TW-PCW,PCW],layout:X.TableLayoutType.FIXED,
+        borders:{top:NB,bottom:NB,left:NB,right:NB,insideHorizontal:NB,insideVertical:NB},
+        rows:[new X.TableRow({cantSplit:true,children:[
+          new X.TableCell({width:{size:TW-PCW,type:X.WidthType.DXA},verticalAlign:X.VerticalAlign.TOP,borders:cellB,margins:zero,children:head}),
+          new X.TableCell({width:{size:PCW,type:X.WidthType.DXA},verticalAlign:X.VerticalAlign.TOP,borders:cellB,margins:zero,
+            children:[Pg([new X.ImageRun({data:png,transformation:{width:84,height:105}})],{alignment:X.AlignmentType.RIGHT,spacing:{line:240,lineRule:X.LineRuleType.AUTO}})]})]})]}));
+    }else kids.push(...head);
     for(const s of ORDER(D)){const it=S[s];if(!it||!it.length)continue;
       kids.push(Pg([R(compactHead(s),{bold:true,size:21,color:hc})],{keepNext:true,spacing:{before:BEF,after:Math.round(40+40*G)},border:{bottom:{style:X.BorderStyle.SINGLE,size:modern?9:6,color:hc,space:1}}}));
       for(const x of it){
         if(x.p!=null){kids.push(Pg([R(x.p)],{spacing:{after:40}}));continue}
         if(x.sk){kids.push(Pg([R(x.sk[0]+': ',{bold:true}),R(x.sk[1])],{spacing:{after:20}}));continue}
         const more=!!(subOf(x)||x.line||(x.ul&&x.ul.length));
-        kids.push(Pg([R(x.title,{bold:true}),...(x.inline?[R(', '+x.inline)]:[]),...(x.date?[R('\t'+x.date)]:[])],{tabStops:[{type:X.TabStopType.RIGHT,position:TW}],keepNext:more,spacing:{before:Math.round(30+50*G)}}));
+        /* Right-aligned date with a real Word tab (no tab characters inside the text) */
+        kids.push(Pg([R(x.title,{bold:true}),...(x.inline?[R(', '+x.inline)]:[]),...(x.date?[new X.TextRun({children:[new X.Tab(),x.date]})]:[])],{tabStops:[{type:X.TabStopType.RIGHT,position:TW}],keepNext:more,spacing:{before:Math.round(30+50*G)}}));
         if(subOf(x))kids.push(Pg([R(subOf(x),{italics:serif,color:serif?undefined:'444444'})],{keepNext:!!(x.line||(x.ul&&x.ul.length))}));
         if(x.line)kids.push(Pg([R(x.line)]));
         for(const t of (x.ul||[]))kids.push(Pg([R(t)],{numbering:{reference:'bul',level:0}}));
       }
     }
     const doc=new X.Document({creator:'OnePage CV',title:(T(c.name)||'My')+' CV',
-      styles:{default:{document:{run:{font,size:SZ},paragraph:{spacing:{line:LINE}}}}},
+      styles:{default:{document:{run:{font,size:SZ,language:{value:'en-GB'}},paragraph:{spacing:{line:LINE}}}}},
       numbering:{config:[{reference:'bul',levels:[{level:0,format:X.LevelFormat.BULLET,text:'•',alignment:X.AlignmentType.LEFT,style:{paragraph:{indent:{left:320,hanging:240}}}}]}]},
       sections:[{properties:{page:{size:{width:11906,height:16838},margin:{top:MT,bottom:MT,left:M,right:M}}},children:kids}]});
-    downloadBlob(await X.Packer.toBlob(doc),fname('docx'));afterDownload('docx');
-    toast('Word file downloaded. Layout may shift slightly in Word, so check it before sending.');
-  }catch(e){console.error(e);toast('Couldn’t create the Word file. Check your internet connection and try again.')}
+    downloadBlob(await X.Packer.toBlob(doc),fname('docx'));afterDownload('docx',pages);
+    toast(pages>1?'Word file downloaded (about 2 pages). Check it in Word before sending.':'Word file downloaded. Layout may shift slightly in Word, so check it before sending.');
+  }catch(e){lastError=String(e&&e.message||e).slice(0,200);toast('Couldn’t create the Word file. Check your internet connection and try again.')}
   finally{busy(btn,false)}
 }
 const compactHead=s=>D.tpl==='compact'?secTitle(D,s):secTitle(D,s).toUpperCase();
@@ -1129,13 +1305,13 @@ async function openShare(){
 }
 async function importFromHash(){
   const h=location.hash;if(!h.startsWith('#cv='))return;
-  history.replaceState(null,'',location.pathname+location.search);
-  try{
-    const data=await unpackCV(h.slice(4));
-    if(hasAny(D)&&!confirm('Open the CV from this link? It will replace the CV saved on this device.'))return;
-    const keep={photo:D.photo,showPhoto:D.showPhoto};D=merge(data);Object.assign(D,keep);D.step=1;save();renderStep(true);
-    toast('Your CV is loaded. Add your photo again if you use one.');
-  }catch(e){toast('That link is broken or incomplete')}
+  const clear=()=>history.replaceState(null,'',location.pathname+location.search);
+  let data;try{data=merge(await unpackCV(h.slice(4)))}catch(e){clear();toast('That link is broken or incomplete');return}
+  /* The link stays in the address bar until the CV is really opened, so Cancel loses nothing */
+  const apply=()=>{clear();const keep={photo:D.photo,showPhoto:D.showPhoto};D=data;Object.assign(D,keep);D.step=1;save();renderStep(true);
+    toast('Your CV is loaded. Add your photo again if you use one.')};
+  if(!hasAny(D))return apply();
+  confirmModal('Open the CV from this link?','It will replace the CV saved on this device. Cancel keeps your current CV.','Open this CV',apply);
 }
 
 /* Photo crop: drag to move, slider to zoom */
@@ -1163,12 +1339,13 @@ function drawCrop(cv){
 }
 
 /* Keep the CV safe after downloading */
-const safeHTML=()=>`<div class="safe"><b>Keep your CV safe</b>It's saved only in this browser. Send it to yourself so you can edit it later from any phone or laptop.
+const safeHTML=(kind,pages)=>`${pages>1?`<p class="warn-box"><b>You downloaded a ${pages}-page ${kind==='docx'?'Word file':'PDF'}</b>Most recruiters prefer one page. <button type="button" class="link" data-overflow>See ways to fit one page</button></p>`:''}<div class="safe"><b>Keep your CV safe</b>It's saved only in this browser. Send it to yourself so you can edit it later from any phone or laptop.
   <div class="pbtns"><button type="button" class="btn" data-wa>Send to myself on WhatsApp</button><button type="button" class="btn" id="backup2">Save a backup file</button></div></div>`;
-function afterDownload(kind){
-  track('download-'+kind);
+function afterDownload(kind,pages){
+  pages=pages||1;
+  track('download-'+kind+(pages>1?`-${pages}page`:''));
   if(!D.downloaded){D.downloaded=true;save()}
-  const sb=$('#safeBox');if(sb&&!sb.innerHTML)sb.innerHTML=safeHTML();
+  const sb=$('#safeBox');if(sb)sb.innerHTML=safeHTML(kind,pages);
 }
 async function sendWhatsApp(){
   const link=location.href.split('#')[0]+'#cv='+(await packCV());
@@ -1191,7 +1368,7 @@ function nonEnglish(){
 function nonEnglishBox(){
   const bad=nonEnglish();if(!bad.length)return'';
   return`<div class="warn-box"><b>Some text isn't in English letters</b>Found in: ${bad.map(k=>k==='custom'?`<button type="button" class="link" data-go="7">Your own section</button>`:`<button type="button" class="link" data-go="${STEP_OF[k]}">${NAME_OF[k]}</button>`).join(', ')}.
-    In the PDF, those words are added as pictures, so ATS software can't read them. For the most ATS-friendly CV, use English letters, like "Bangla" instead of "বাংলা". The Word file keeps them as normal text.</div>`;
+    In the PDF, only those words become pictures, so ATS software can't read them. Everything else on the line stays normal text. For the most ATS-friendly CV, use English letters, like "Bangla" instead of "বাংলা". The Word file keeps them as normal text.</div>`;
 }
 
 /* Feedback, error catching and visitor counting (all optional, see CONFIG at the top) */
@@ -1311,7 +1488,7 @@ function parseCV(text){
   c.email=(text.match(/[\w.+-]+@[\w-]+\.[a-z]{2,}(?:\.[a-z]{2,})?/i)||[''])[0];
   c.phone=((text.match(/(?:\+?88[\s-]?)?01[3-9]\d{2}[\s-]?\d{6}|\+\d{1,3}[\s-]?\d[\d\s-]{7,}\d/)||[''])[0]).trim();
   c.linkedin=((noMail.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/[^\s|,]+/i)||[''])[0]).replace(/^https?:\/\/(www\.)?/i,'');
-  c.portfolio=((noMail.replace(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/[^\s|,]+/ig,' ').match(/(?:https?:\/\/)?(?:www\.)?(?:github\.com|behance\.net|dribbble\.com|[\w-]+\.(?:me|io|dev|xyz|site|portfolio))(?:\/[^\s|,]*)?/i)||[''])[0]).replace(/^https?:\/\/(www\.)?/i,'');
+  c.portfolio=((noMail.replace(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/[^\s|,]+/ig,' ').match(/(?:https?:\/\/)?(?:www\.)?(?:[\w-]+\.)*(?:github\.com|behance\.net|dribbble\.com|[\w-]+\.(?:me|io|dev|xyz|site|portfolio|com\.bd))(?:\/[^\s|,]*)?/i)||[''])[0]).replace(/^https?:\/\/(www\.)?/i,'');
   let first=lines.findIndex(l=>headOf(l)||headOf((l.match(/^([^:]{3,40}):/)||[])[1]||''));if(first<0)first=Math.min(lines.length,8);
   const top=lines.slice(0,first),isContact=l=>/@|\d{5,}|linkedin|https?:|www\.|\|/.test(l);
   const nameI=top.findIndex(l=>!isContact(l)&&/^[A-Za-z .'\-]{3,40}$/.test(l)&&l.split(/\s+/).length<=5);
@@ -1450,7 +1627,7 @@ async function readCV(f){
   if(n.endsWith('.docx')){
     const xml=await unzipEntry(await f.arrayBuffer(),'word/document.xml');
     const doc=new DOMParser().parseFromString(xml,'application/xml'),W='http://schemas.openxmlformats.org/wordprocessingml/2006/main',out=[];
-    for(const para of doc.getElementsByTagNameNS(W,'p')){let t=para.getElementsByTagNameNS(W,'numPr').length?'• ':'';for(const el of para.getElementsByTagNameNS(W,'*')){if(el.localName==='t')t+=el.textContent;else if(el.localName==='tab')t+=' ';else if(el.localName==='br')t+='\n'}out.push(t)}
+    for(const para of doc.getElementsByTagNameNS(W,'p')){let t=para.getElementsByTagNameNS(W,'numPr').length?'• ':'';for(const el of para.getElementsByTagNameNS(W,'*')){if(el.localName==='t')t+=el.textContent;else if(el.localName==='tab')t+=' ';else if(el.localName==='noBreakHyphen')t+='-';else if(el.localName==='br')t+='\n'}out.push(t)}
     return out.join('\n');
   }
   if(n.endsWith('.pdf')||f.type==='application/pdf'){
@@ -1612,9 +1789,16 @@ $('#photoFile').onchange=async e=>{
     openCrop(img);setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(_){toast('That photo couldn’t be opened. Try a JPG or PNG.')}
 };
+function confirmModal(title,text,yes,onYes){
+  openModal(`<h2 id="mtitle">${esc(title)}</h2><p>${esc(text)}</p><div class="mact"><button type="button" class="btn" data-mclose>Cancel</button><button type="button" class="btn main" id="mYes">${esc(yes)}</button></div>`);
+  $('#mYes').onclick=()=>{closeModal();onYes()};
+}
 $('#restoreFile').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
-  try{D=merge(JSON.parse(await f.text()));D.step=TOTAL;save();renderStep(true);toast('Your CV is back')}catch(_){toast('That file isn’t a CV backup')}
+  let data;try{data=merge(JSON.parse(await f.text()))}catch(_){toast('That file isn’t a CV backup');return}
+  const apply=()=>{D=data;D.step=TOTAL;save();renderStep(true);toast('Your CV is back')};
+  if(!hasAny(D))return apply();
+  confirmModal('Replace the CV on this device with this backup?','Your current CV will be replaced by the one in the backup file. Cancel keeps everything as it is.','Replace my CV',apply);
 };
 
 renderStep();
